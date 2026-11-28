@@ -567,18 +567,55 @@ def reassess_follow_up(
     workflow_payload["agent_run_id"] = str(run.id)
     workflow.payload = workflow_payload
 
-    rows = [
-        _evidence(
+    flight_evidence_ref = f"flight-operational-update:{latest.id}"
+    flight_evidence_quality = {
+        "verification_method": "IMMUTABLE_PROVIDER_EVENT_AND_ENVELOPE_REVALIDATION",
+        "content_sha256": latest.content_sha256,
+        "signal_id": str(signal.id),
+        "valid_at_retrieval": True,
+    }
+    # Provider operational updates are immutable source facts, not per-run artefacts.
+    # Reassessing the same FollowUp against the same provider event must reference
+    # the existing verified Evidence row rather than attempting to duplicate its
+    # (organization, subject, kind, ref) identity.
+    flight_evidence = session.scalars(
+        select(Evidence).where(
+            Evidence.organization_id == org,
+            Evidence.subject_type == "visit_follow_up",
+            Evidence.subject_id == follow_up.id,
+            Evidence.kind == "FLIGHT_OPERATIONAL_UPDATE",
+            Evidence.ref == flight_evidence_ref,
+        )
+    ).one_or_none()
+    if flight_evidence is None:
+        flight_evidence = _evidence(
             session, org, follow_up.id, "FLIGHT_OPERATIONAL_UPDATE",
-            f"flight-operational-update:{latest.id}", event_payload, "VERIFIED",
-            {
-                "verification_method": "IMMUTABLE_PROVIDER_EVENT_AND_ENVELOPE_REVALIDATION",
-                "content_sha256": latest.content_sha256,
-                "signal_id": str(signal.id),
-                "valid_at_retrieval": True,
-            },
-            now, latest.summary,
-        ),
+            flight_evidence_ref, event_payload, "VERIFIED",
+            flight_evidence_quality, now, latest.summary,
+        )
+    else:
+        existing_payload = (
+            flight_evidence.payload if isinstance(flight_evidence.payload, dict) else {}
+        )
+        existing_quality = (
+            flight_evidence.quality if isinstance(flight_evidence.quality, dict) else {}
+        )
+        if (
+            _digest(existing_payload) != _digest(event_payload)
+            or flight_evidence.content_hash != _digest(event_payload)
+            or flight_evidence.canonical_ref != flight_evidence_ref
+            or flight_evidence.verification_status != "VERIFIED"
+            or existing_quality.get("verification_method")
+            != "IMMUTABLE_PROVIDER_EVENT_AND_ENVELOPE_REVALIDATION"
+            or existing_quality.get("content_sha256") != latest.content_sha256
+            or existing_quality.get("signal_id") != str(signal.id)
+        ):
+            raise Unprocessable(
+                "现存航班来源 Evidence 与不可变 Provider Event 不一致，不能复用于本次重评"
+            )
+
+    rows = [
+        flight_evidence,
         _evidence(
             session, org, follow_up.id, "APPOINTMENT_RECOVERY_IMPACT_SNAPSHOT",
             f"reassessment-impact:{run.id}",
