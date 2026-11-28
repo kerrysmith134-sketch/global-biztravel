@@ -1788,7 +1788,16 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         post_activation_result = post_activation_reassessment.json()
         assert post_activation_result["decision"] == "REASSESSMENT_CLEARED"
         assert post_activation_result["current_plan_version_id"] == candidate_plan_id
-        assert post_activation_result["input_snapshot"]["base_trip_version"] == plan_change_result["trip_version"]
+        with org_session(UUID(ORG_A)) as session:
+            post_run = session.get(AgentRun, UUID(post_activation_result["agent_run_id"]))
+            assert post_run is not None
+            post_run_input = post_run.input if isinstance(post_run.input, dict) else {}
+            post_run_output = post_run.output if isinstance(post_run.output, dict) else {}
+            post_run_snapshot = post_run_output.get("input_snapshot")
+            assert post_run_input.get("plan_version_id") == candidate_plan_id
+            assert post_run_output.get("current_plan_version_id") == candidate_plan_id
+            assert isinstance(post_run_snapshot, dict)
+            assert post_run_snapshot.get("base_trip_version") == plan_change_result["trip_version"]
         shared_evidence_ids = set(result["evidence_ids"]).intersection(
             post_activation_result["evidence_ids"]
         )
