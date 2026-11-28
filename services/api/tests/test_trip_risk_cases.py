@@ -384,18 +384,45 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
         )
         assert blocked_resolution.status_code == 422, blocked_resolution.text
 
+        # This case has an Appointment Recovery FollowUp. A generic attestation
+        # must not bypass that task's human lifecycle; explicitly dismiss both
+        # linked source records, then resolve using the matching audited basis.
+        dismissed_suggestion = client.post(
+            f"/v1/proactive/suggestions/{suggestion_id}:dismiss",
+            headers=headers(key=str(uuid.uuid4())),
+        )
+        assert dismissed_suggestion.status_code == 200, dismissed_suggestion.text
+        assert dismissed_suggestion.json()["status"] == "DISMISSED"
+        dismissed_follow_up = client.patch(
+            f"/v1/visit-follow-ups/{follow_up_id}",
+            headers=headers(key=str(uuid.uuid4())),
+            json={
+                "status": "DISMISSED",
+                "note": "The traveler reviewed and dismissed the recovery task.",
+            },
+        )
+        assert dismissed_follow_up.status_code == 200, dismissed_follow_up.text
+        assert dismissed_follow_up.json()["status"] == "DISMISSED"
+        assert dismissed_follow_up.json()["events"][-1]["event_type"] == "DISMISSED"
+
+        dismissal_ready_case = fetch_case(client, trip_id)
+        assert dismissal_ready_case["status"] != "RESOLVED"
         resolved = client.post(
             f"/v1/trips/{trip_id}/risk-cases/{case['id']}:transition",
             headers=headers(key=str(uuid.uuid4())),
             json={
-                "expected_version": escalated["version"],
+                "expected_version": dismissal_ready_case["version"],
                 "to_status": "RESOLVED",
-                "note": "The responsible traveler confirms the current recovery outcome.",
-                "resolution_basis": "HUMAN_ATTESTATION",
+                "note": "The responsible traveler explicitly dismissed the recovery task and its source suggestion.",
+                "resolution_basis": "FOLLOW_UP_DISMISSED",
             },
         )
         assert resolved.status_code == 200, resolved.text
         assert resolved.json()["case"]["status"] == "RESOLVED"
+        assert resolved.json()["case"]["resolution_basis"] == "FOLLOW_UP_DISMISSED"
+        resolution_proof = resolved.json()["event"]["detail"]["resolution_evidence"]
+        assert resolution_proof["follow_ups"][0]["follow_up_id"] == follow_up_id
+        assert resolution_proof["follow_ups"][0]["actor_user_id"] == USER_A
 
         manual_reopen = client.post(
             f"/v1/trips/{trip_id}/risk-cases/{case['id']}:transition",
