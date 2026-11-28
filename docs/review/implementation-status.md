@@ -613,3 +613,5 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
 
 
 - 关闭依据隔离：只要风险 Case 含 Appointment Recovery FollowUp 来源，通用 `PLAN_REVALIDATED` / `HUMAN_ATTESTATION` 就无法绕过 FollowUp 的当前计划重评与人工完成；集成测试覆盖两种绕行请求均返回 422。
+
+- 新版本航班重评前增加显式绑定步骤：激活 PlanVersion 后，出行人必须将机票段重新绑定到该版本的 AIR PlanTravelLeg；无当前版本绑定时系统继续 REVIEW_REQUIRED，不继承或猜测历史绑定。集成测试覆盖人工重绑定与新计划上的重评。

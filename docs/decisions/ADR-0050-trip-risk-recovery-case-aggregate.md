@@ -75,3 +75,5 @@
 
 
 - 对带有 Appointment Recovery FollowUp 来源的 Case，通用 `PLAN_REVALIDATED` 与 `HUMAN_ATTESTATION` 不再具备关闭权限；它们不能绕过当前活动计划上的重新评估及 FollowUp 人工完成。仍保留给非预约恢复来源风险使用；`TRIP_CLOSED` 与明确的 FollowUp 完成 / 驳回依据按各自规则处理。
+
+- 激活一个新的 PlanVersion 不会继承旧版本的 FlightSegmentPlanBinding。航班影响重新评估前，出行人必须通过现有人工确认接口将机票段重新绑定到新 ACTIVE 计划的 AIR PlanTravelLeg；缺少当前版本绑定时，系统应保留 REVIEW_REQUIRED，而不是猜测或自动迁移旧绑定。H2.26.6 集成测试真实调用该接口并校验 actor、PlanVersion 与 AIR leg。

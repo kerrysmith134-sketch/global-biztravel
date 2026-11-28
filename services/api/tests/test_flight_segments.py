@@ -1655,20 +1655,35 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
             session.flush()
             assert persisted_visit.time_window_start is not None
             assert persisted_visit.time_window_end is not None
-            session.add(
-                PlanStop(
-                    organization_id=UUID(ORG_A),
-                    plan_version_id=candidate_plan.id,
-                    visit_id=persisted_visit.id,
-                    day_index=0,
-                    sequence=1,
-                    day_date=persisted_visit.time_window_start.date(),
-                    arrive_at=persisted_visit.time_window_start,
-                    depart_at=persisted_visit.time_window_end,
-                    travel_minutes=0,
-                    service_minutes=persisted_visit.service_minutes,
-                )
+            candidate_stop = PlanStop(
+                organization_id=UUID(ORG_A),
+                plan_version_id=candidate_plan.id,
+                visit_id=persisted_visit.id,
+                day_index=0,
+                sequence=1,
+                day_date=persisted_visit.time_window_start.date(),
+                arrive_at=persisted_visit.time_window_start,
+                depart_at=persisted_visit.time_window_end,
+                travel_minutes=0,
+                service_minutes=persisted_visit.service_minutes,
             )
+            session.add(candidate_stop)
+            session.flush()
+            candidate_air_leg = PlanTravelLeg(
+                organization_id=UUID(ORG_A),
+                plan_version_id=candidate_plan.id,
+                from_stop_id=None,
+                to_stop_id=candidate_stop.id,
+                day_index=0,
+                mode="AIR",
+                travel_minutes=600,
+                distance_km=900,
+                source="recovery-plan-change-test",
+                stale=False,
+            )
+            session.add(candidate_air_leg)
+            session.flush()
+            candidate_air_leg_id = str(candidate_air_leg.id)
             plan_job.status = "SUCCEEDED"
             plan_job.result = {
                 "plan_version_id": str(candidate_plan.id),
@@ -1745,6 +1760,23 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
             },
         )
         assert premature_close.status_code == 422, premature_close.text
+
+        # A new PlanVersion does not inherit the old version's explicit flight binding.
+        # The traveler must re-confirm the segment against the ACTIVE candidate's AIR leg.
+        rebound = client.post(
+            f"/v1/trips/{trip_id}/flight-segments/{segment_id}:link",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json={"plan_travel_leg_id": candidate_air_leg_id},
+        )
+        assert rebound.status_code == 200, rebound.text
+        assert rebound.json()["binding_state"] == "CURRENT_PLAN"
+        active_bindings = [
+            item for item in rebound.json()["bindings"] if item["status"] == "ACTIVE"
+        ]
+        assert len(active_bindings) == 1
+        assert active_bindings[0]["plan_version_id"] == candidate_plan_id
+        assert active_bindings[0]["plan_travel_leg_id"] == candidate_air_leg_id
+        assert active_bindings[0]["linked_by_user_id"] == USER_A
 
         # Re-run against the newly active PlanVersion and current Trip input snapshot.
         post_activation_reassessment = client.post(
