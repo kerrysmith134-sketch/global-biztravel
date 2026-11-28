@@ -2730,6 +2730,37 @@ def _validate_resolution(
         "validated_at": now.isoformat(),
     }
 
+    # Generic attestations or plan-only validation must not bypass the explicit
+    # human completion lifecycle of an accepted Appointment Recovery FollowUp.
+    if basis in {"PLAN_REVALIDATED", "HUMAN_ATTESTATION"}:
+        try:
+            source_follow_up_ids = [
+                UUID(str(ref["id"]))
+                for ref in (case.source_refs or [])
+                if ref.get("type") == "VISIT_FOLLOW_UP" and ref.get("id")
+            ]
+        except (TypeError, ValueError, KeyError):
+            raise Unprocessable("风险来源 FollowUp 引用格式无效") from None
+        if len(source_follow_up_ids) != len(set(source_follow_up_ids)):
+            raise Unprocessable("风险来源包含重复 FollowUp 引用")
+        if source_follow_up_ids:
+            source_follow_ups = list(
+                session.scalars(
+                    select(VisitFollowUp).where(
+                        VisitFollowUp.organization_id == case.organization_id,
+                        VisitFollowUp.trip_id == trip.id,
+                        VisitFollowUp.id.in_(source_follow_up_ids),
+                    )
+                ).all()
+            )
+            if len(source_follow_ups) != len(source_follow_up_ids):
+                raise Unprocessable("风险来源 FollowUp 记录不完整，不能使用通用关闭依据")
+            if any(row.source_type == "APPOINTMENT_RECOVERY" for row in source_follow_ups):
+                raise Unprocessable(
+                    "预约恢复风险必须先在当前 ACTIVE Plan 上重新评估并由人工完成 FollowUp；"
+                    "不能使用通用 PLAN_REVALIDATED 或 HUMAN_ATTESTATION 绕过该流程"
+                )
+
     if basis == "PLAN_REVALIDATED":
         if trip.active_plan_version_id is None:
             raise Unprocessable("没有 ACTIVE 计划，不能以计划重新验证为依据关闭风险")

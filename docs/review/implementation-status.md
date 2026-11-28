@@ -610,3 +610,6 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
 - Case RESOLVED 事件记录结构化关闭证据，包括人工完成审计、来源 AgentRun / Suggestion、重评 Workflow / AgentRun / SHA-256、Plan/Trip Version 和 Evidence ID Manifest。
 - 无新增迁移或业务实体，复用现有事件与 Evidence 数据。
 - **验证状态：** 代码、真实 API 集成测试与 ADR 已更新并推送后，以最新 HEAD 的 Backend 静态/类型/契约/Docs、PostgreSQL migration/pytest、iOS SwiftLint/Build/XCTest 实际结果为准；CI 完成前不标记通过或生产就绪。
+
+
+- 关闭依据隔离：只要风险 Case 含 Appointment Recovery FollowUp 来源，通用 `PLAN_REVALIDATED` / `HUMAN_ATTESTATION` 就无法绕过 FollowUp 的当前计划重评与人工完成；集成测试覆盖两种绕行请求均返回 422。

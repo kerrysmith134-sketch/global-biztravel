@@ -1799,6 +1799,18 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
             },
         )
         assert open_follow_up_close.status_code == 422, open_follow_up_close.text
+        for bypass_basis in ("PLAN_REVALIDATED", "HUMAN_ATTESTATION"):
+            bypass_close = client.post(
+                f"/v1/trips/{trip_id}/risk-cases/{post_activation_case['id']}:transition",
+                headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+                json={
+                    "expected_version": post_activation_case["version"],
+                    "to_status": "RESOLVED",
+                    "note": f"Verify {bypass_basis} cannot bypass recovery completion.",
+                    "resolution_basis": bypass_basis,
+                },
+            )
+            assert bypass_close.status_code == 422, bypass_close.text
 
         # The evidence manifest is an exact set, not a list that may contain unrelated IDs.
         with org_session(UUID(ORG_A)) as session:

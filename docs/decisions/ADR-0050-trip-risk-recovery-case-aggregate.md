@@ -72,3 +72,6 @@
 - Risk Case 的 RESOLVED 事件必须持久化结构化 resolution_evidence：FollowUp 完成事件及执行人、来源 Recovery AgentRun / Suggestion、Reassessment Workflow / AgentRun / input SHA-256、当前 PlanVersion / Trip Version 和 Evidence IDs。该信息进入 append-only Case Event，供审计和后续复盘。
 - 真实集成测试覆盖激活前旧重评 stale、激活后重评 clear 但 FollowUp 仍 open、Evidence Manifest 意外 ID 篡改失败、完成前关闭被拒绝、人工完成后 Case 仍不自动关闭、最后由人工带版本号关闭并核验结构化证据。
 - 无新增数据库迁移或实体；复用现有 TripRiskCaseEvent.detail JSONB 与 FollowUp / AgentRun / Workflow / Evidence 审计数据。
+
+
+- 对带有 Appointment Recovery FollowUp 来源的 Case，通用 `PLAN_REVALIDATED` 与 `HUMAN_ATTESTATION` 不再具备关闭权限；它们不能绕过当前活动计划上的重新评估及 FollowUp 人工完成。仍保留给非预约恢复来源风险使用；`TRIP_CLOSED` 与明确的 FollowUp 完成 / 驳回依据按各自规则处理。
