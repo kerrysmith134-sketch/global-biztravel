@@ -412,13 +412,13 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
             headers=headers(key=str(uuid.uuid4())),
             json={
                 "expected_version": dismissal_ready_case["version"],
-                "to_status": "RESOLVED",
+                "to_status": "DISMISSED",
                 "note": "The responsible traveler explicitly dismissed the recovery task and its source suggestion.",
                 "resolution_basis": "FOLLOW_UP_DISMISSED",
             },
         )
         assert resolved.status_code == 200, resolved.text
-        assert resolved.json()["case"]["status"] == "RESOLVED"
+        assert resolved.json()["case"]["status"] == "DISMISSED"
         assert resolved.json()["case"]["resolution_basis"] == "FOLLOW_UP_DISMISSED"
         resolution_proof = resolved.json()["event"]["detail"]["resolution_evidence"]
         assert resolution_proof["follow_ups"][0]["follow_up_id"] == follow_up_id
@@ -467,7 +467,7 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
             )
             assert [row.event_type for row in case_events][0] == "OPENED"
             assert "ESCALATED" in {row.event_type for row in case_events}
-            assert "RESOLVED" in {row.event_type for row in case_events}
+            assert "DISMISSED" in {row.event_type for row in case_events}
             assert "REOPENED" in {row.event_type for row in case_events}
             persisted_run = session.get(AgentRun, UUID(run_id))
             assert persisted_run is not None
