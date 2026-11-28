@@ -178,6 +178,8 @@ def _recovery_brief_recomputation_issue(
 
 
 def _follow_up_reassessment_readiness(
+    session: Session,
+    trip: Trip,
     follow_up: VisitFollowUp,
     source_run: AgentRun | None,
     workflows: list[WorkflowInstance],
@@ -267,6 +269,28 @@ def _follow_up_reassessment_readiness(
             failures.append("REASSESSMENT_LATEST_SIGNAL_MISMATCH")
         if run_input.get("plan_version_id") != output.get("current_plan_version_id"):
             failures.append("REASSESSMENT_PLAN_VERSION_MISMATCH")
+
+        # A historically valid Run is not current merely because its own copies agree.
+        # Bind it to the Trip's present ACTIVE pointer and the exact current input version.
+        snapshot_trip_version = snapshot.get("base_trip_version")
+        if snapshot_trip_version != trip.version:
+            stale_reasons.append("REASSESSMENT_CURRENT_TRIP_VERSION_CHANGED")
+        if trip.active_plan_version_id is None:
+            stale_reasons.append("REASSESSMENT_CURRENT_ACTIVE_PLAN_MISSING_OR_STALE")
+        else:
+            active_plan = session.scalars(
+                select(PlanVersion).where(
+                    PlanVersion.organization_id == follow_up.organization_id,
+                    PlanVersion.trip_id == trip.id,
+                    PlanVersion.id == trip.active_plan_version_id,
+                    PlanVersion.status == "ACTIVE",
+                )
+            ).one_or_none()
+            if active_plan is None or active_plan.trip_version != trip.version:
+                stale_reasons.append("REASSESSMENT_CURRENT_ACTIVE_PLAN_MISSING_OR_STALE")
+            elif output.get("current_plan_version_id") != str(active_plan.id):
+                stale_reasons.append("REASSESSMENT_CURRENT_ACTIVE_PLAN_POINTER_CHANGED")
+
         input_sha256 = output.get("input_sha256")
         if (
             not isinstance(input_sha256, str)
@@ -465,16 +489,26 @@ def _follow_up_reassessment_readiness(
         failures.append("REASSESSMENT_WINDOW_ATTESTATION_INPUT_MISMATCH")
 
     output_evidence_ids = output.get("evidence_ids")
+    manifest_unexpected_ids: list[str] = []
     if not isinstance(output_evidence_ids, list):
         failures.append("REASSESSMENT_EVIDENCE_MANIFEST_INVALID")
         manifest_missing_ids = sorted(evidence_ids)
     else:
-        declared_evidence_ids = {str(item) for item in output_evidence_ids}
+        declared_list = [str(item) for item in output_evidence_ids]
+        declared_evidence_ids = set(declared_list)
         manifest_missing_ids = sorted(evidence_ids - declared_evidence_ids)
+        manifest_unexpected_ids = sorted(declared_evidence_ids - evidence_ids)
+        if len(declared_list) != len(declared_evidence_ids):
+            failures.append("REASSESSMENT_EVIDENCE_MANIFEST_DUPLICATE_IDS")
         if manifest_missing_ids:
             failures.append(
-                "REASSESSMENT_EVIDENCE_MANIFEST_MISMATCH:"
+                "REASSESSMENT_EVIDENCE_MANIFEST_MISSING_IDS:"
                 + ",".join(manifest_missing_ids)
+            )
+        if manifest_unexpected_ids:
+            failures.append(
+                "REASSESSMENT_EVIDENCE_MANIFEST_UNEXPECTED_IDS:"
+                + ",".join(manifest_unexpected_ids)
             )
 
     guardrails_value = output.get("guardrails")
@@ -529,10 +563,13 @@ def _follow_up_reassessment_readiness(
         "latest_flight_operational_update_id": output.get("flight_operational_update_id"),
         "latest_signal_id": output.get("source_signal_id"),
         "plan_version_id": output.get("current_plan_version_id"),
+        "trip_version": snapshot.get("base_trip_version"),
+        "input_sha256": output.get("input_sha256"),
         "plan_change_recommendation": output.get("plan_change_recommendation"),
         "customer_window_verification_status": output.get("customer_window_verification_status"),
         "evidence_ids": sorted(evidence_ids),
         "manifest_missing_evidence_ids": manifest_missing_ids,
+        "manifest_unexpected_evidence_ids": manifest_unexpected_ids,
         "declared_evidence_ids": (
             sorted({str(item) for item in output_evidence_ids})
             if isinstance(output_evidence_ids, list)
@@ -2102,6 +2139,8 @@ def _build_groups(
                     continue
                 source_run = runs.get(follow_up.source_agent_run_id)
                 reassessment = _follow_up_reassessment_readiness(
+                    session,
+                    trip,
                     follow_up,
                     source_run,
                     reassessment_workflows_by_follow_up.get(str(follow_up.id), []),
@@ -2143,13 +2182,16 @@ def _build_groups(
                     if item.get("follow_up_id")
                 ]
                 if (
-                    all(status == "COMPLETED" for status in follow_up_statuses)
+                    reassessments
                     and all(
                         isinstance(item, dict)
+                        and item.get("integrity_status") == "VERIFIED"
                         and item.get("status") == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
                         for item in reassessments
                     )
                 ):
+                    # The result is clear, but the human FollowUp may still be OPEN.
+                    # Keep workflow completion separate from resolution authorization.
                     recovery_readiness["status"] = "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
                 elif any(
                     isinstance(item, dict)
@@ -2678,7 +2720,16 @@ def _validate_resolution(
     trip: Trip,
     *,
     basis: str | None,
-) -> None:
+) -> dict[str, Any]:
+    """Validate a human resolution against current source state and return its proof bundle."""
+    now = session.scalar(select(func.clock_timestamp())) or datetime.now(UTC)
+    proof: dict[str, Any] = {
+        "basis": basis,
+        "trip_id": str(trip.id),
+        "trip_version": trip.version,
+        "validated_at": now.isoformat(),
+    }
+
     if basis == "PLAN_REVALIDATED":
         if trip.active_plan_version_id is None:
             raise Unprocessable("没有 ACTIVE 计划，不能以计划重新验证为依据关闭风险")
@@ -2693,14 +2744,32 @@ def _validate_resolution(
         ).one_or_none()
         if plan is None:
             raise Unprocessable("ACTIVE 计划尚未基于当前 Trip Version，不能关闭风险")
-    elif basis in {"FOLLOW_UP_COMPLETED", "FOLLOW_UP_DISMISSED"}:
-        follow_up_ids = [
-            UUID(str(ref["id"]))
-            for ref in (case.source_refs or [])
-            if ref.get("type") == "VISIT_FOLLOW_UP" and ref.get("id")
-        ]
+        proof["active_plan"] = {
+            "plan_version_id": str(plan.id),
+            "version_number": plan.version_number,
+            "trip_version": plan.trip_version,
+        }
+        return proof
+
+    if basis in {"FOLLOW_UP_COMPLETED", "FOLLOW_UP_DISMISSED"}:
+        try:
+            follow_up_ids = [
+                UUID(str(ref["id"]))
+                for ref in (case.source_refs or [])
+                if ref.get("type") == "VISIT_FOLLOW_UP" and ref.get("id")
+            ]
+            suggestion_ids = [
+                UUID(str(ref["id"]))
+                for ref in (case.source_refs or [])
+                if ref.get("type") == "PROACTIVE_SUGGESTION" and ref.get("id")
+            ]
+        except (TypeError, ValueError, KeyError):
+            raise Unprocessable("风险来源引用格式无效，不能关闭风险") from None
         if not follow_up_ids:
             raise Unprocessable("该风险没有可核验的 VisitFollowUp 来源")
+        if len(follow_up_ids) != len(set(follow_up_ids)):
+            raise Unprocessable("风险来源包含重复 FollowUp 引用，不能关闭风险")
+
         rows = list(
             session.scalars(
                 select(VisitFollowUp).where(
@@ -2717,11 +2786,165 @@ def _validate_resolution(
         )
         if any(row.status not in allowed_statuses for row in rows):
             raise Unprocessable("并非所有来源 FollowUp 都满足关闭依据")
-        suggestion_ids = [
-            UUID(str(ref["id"]))
-            for ref in (case.source_refs or [])
-            if ref.get("type") == "PROACTIVE_SUGGESTION" and ref.get("id")
-        ]
+
+        # Read the same deterministic source projection used by the Case view.
+        # This prevents the close command from trusting an old JSON summary stored on Case.
+        recovery_groups: dict[str, dict[str, Any]] = {}
+        if basis == "FOLLOW_UP_COMPLETED" and any(
+            row.source_type == "APPOINTMENT_RECOVERY" for row in rows
+        ):
+            recovery_groups = _build_groups(
+                session,
+                case.organization_id,
+                trip,
+                now=now,
+            )
+            if case.case_key not in recovery_groups:
+                raise Unprocessable("当前来源证据无法重建风险 Case，不能关闭恢复风险")
+
+        completion_proofs: list[dict[str, Any]] = []
+        validated_recovery_suggestion_ids: set[UUID] = set()
+        for row in rows:
+            expected_event_type = (
+                "COMPLETED" if basis == "FOLLOW_UP_COMPLETED" else "DISMISSED"
+            )
+            events = list(
+                session.scalars(
+                    select(VisitFollowUpEvent)
+                    .where(
+                        VisitFollowUpEvent.organization_id == case.organization_id,
+                        VisitFollowUpEvent.follow_up_id == row.id,
+                        VisitFollowUpEvent.event_type == expected_event_type,
+                        VisitFollowUpEvent.to_status == expected_event_type,
+                    )
+                    .order_by(
+                        VisitFollowUpEvent.created_at.desc(),
+                        VisitFollowUpEvent.id.desc(),
+                    )
+                ).all()
+            )
+            if basis == "FOLLOW_UP_COMPLETED":
+                if row.completed_by_user_id is None or row.completed_at is None:
+                    raise Unprocessable("来源 FollowUp 缺少人工完成者或完成时间")
+                completion_event = next(
+                    (
+                        event for event in events
+                        if event.actor_user_id == row.completed_by_user_id
+                    ),
+                    None,
+                )
+            else:
+                completion_event = next(
+                    (event for event in events if event.actor_user_id is not None),
+                    None,
+                )
+            if completion_event is None:
+                raise Unprocessable("来源 FollowUp 缺少可核验的人工终态审计事件")
+
+            item_proof: dict[str, Any] = {
+                "follow_up_id": str(row.id),
+                "source_type": row.source_type,
+                "status": row.status,
+                "event_id": str(completion_event.id),
+                "event_type": completion_event.event_type,
+                "actor_user_id": str(completion_event.actor_user_id),
+                "event_created_at": completion_event.created_at.isoformat(),
+            }
+            if basis == "FOLLOW_UP_COMPLETED":
+                item_proof["completed_by_user_id"] = str(row.completed_by_user_id)
+                item_proof["completed_at"] = row.completed_at.isoformat()
+
+            if basis == "FOLLOW_UP_COMPLETED" and row.source_type == "APPOINTMENT_RECOVERY":
+                source_run = session.scalars(
+                    select(AgentRun).where(
+                        AgentRun.organization_id == case.organization_id,
+                        AgentRun.id == row.source_agent_run_id,
+                        AgentRun.agent_type == "APPOINTMENT_RECOVERY",
+                        AgentRun.status == "SUCCEEDED",
+                    )
+                ).one_or_none()
+                if source_run is None:
+                    raise Unprocessable("恢复 FollowUp 缺少成功的来源 Recovery AgentRun")
+                source_input = source_run.input if isinstance(source_run.input, dict) else {}
+                try:
+                    source_suggestion_id = UUID(str(source_input.get("suggestion_id")))
+                except (TypeError, ValueError):
+                    raise Unprocessable("恢复 FollowUp 缺少有效来源 Suggestion ID") from None
+                if source_suggestion_id not in suggestion_ids:
+                    raise Unprocessable("恢复 FollowUp 的来源 Suggestion 不属于当前风险 Case")
+
+                group = recovery_groups[case.case_key]
+                context = group.get("context")
+                context = context if isinstance(context, dict) else {}
+                recovery_readiness_value = context.get("recovery_readiness")
+                recovery_readiness = (
+                    recovery_readiness_value
+                    if isinstance(recovery_readiness_value, dict)
+                    else {}
+                )
+                action_values = recovery_readiness.get("actions")
+                actions = action_values if isinstance(action_values, list) else []
+                action = next(
+                    (
+                        value for value in actions
+                        if isinstance(value, dict)
+                        and str(value.get("follow_up_id") or "") == str(row.id)
+                    ),
+                    None,
+                )
+                reassessment_value = action.get("reassessment") if action else None
+                reassessment = (
+                    reassessment_value if isinstance(reassessment_value, dict) else {}
+                )
+                if (
+                    reassessment.get("integrity_status") != "VERIFIED"
+                    or reassessment.get("status")
+                    != "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+                ):
+                    raise Unprocessable(
+                        "恢复风险必须先在当前活动计划上完成完整性验证通过的重新评估",
+                        details={
+                            "follow_up_id": str(row.id),
+                            "reassessment_status": reassessment.get("status"),
+                            "integrity_status": reassessment.get("integrity_status"),
+                            "reasons": reassessment.get("reasons", []),
+                        },
+                    )
+                active_plan = None
+                if trip.active_plan_version_id is not None:
+                    active_plan = session.scalars(
+                        select(PlanVersion).where(
+                            PlanVersion.organization_id == case.organization_id,
+                            PlanVersion.trip_id == trip.id,
+                            PlanVersion.id == trip.active_plan_version_id,
+                            PlanVersion.status == "ACTIVE",
+                            PlanVersion.trip_version == trip.version,
+                        )
+                    ).one_or_none()
+                if (
+                    active_plan is None
+                    or reassessment.get("plan_version_id") != str(active_plan.id)
+                    or reassessment.get("trip_version") != trip.version
+                ):
+                    raise Unprocessable("恢复重评与当前 ACTIVE Plan / Trip Version 不一致")
+                validated_recovery_suggestion_ids.add(source_suggestion_id)
+                item_proof["recovery_reassessment"] = {
+                    "source_recovery_agent_run_id": str(source_run.id),
+                    "source_suggestion_id": str(source_suggestion_id),
+                    "workflow_id": reassessment.get("workflow_id"),
+                    "agent_run_id": reassessment.get("agent_run_id"),
+                    "input_sha256": reassessment.get("input_sha256"),
+                    "plan_version_id": str(active_plan.id),
+                    "trip_version": trip.version,
+                    "integrity_status": reassessment.get("integrity_status"),
+                    "status": reassessment.get("status"),
+                    "evidence_ids": reassessment.get("evidence_ids", []),
+                    "manifest_unexpected_evidence_ids": reassessment.get(
+                        "manifest_unexpected_evidence_ids", []
+                    ),
+                }
+            completion_proofs.append(item_proof)
+
         if suggestion_ids:
             suggestions = list(
                 session.scalars(
@@ -2734,17 +2957,45 @@ def _validate_resolution(
             )
             if len(suggestions) != len(suggestion_ids):
                 raise Unprocessable("主动建议来源记录不完整，不能关闭风险")
-            allowed_suggestion_statuses = (
-                {"EXECUTED", "DISMISSED", "EXPIRED"}
-                if basis == "FOLLOW_UP_COMPLETED"
-                else {"DISMISSED", "EXPIRED"}
+            for suggestion in suggestions:
+                if basis == "FOLLOW_UP_COMPLETED":
+                    # A still-PENDING source suggestion may be covered only by its
+                    # explicitly accepted, completed and freshly reassessed Recovery FollowUp.
+                    terminal = suggestion.status in {"EXECUTED", "DISMISSED", "EXPIRED"}
+                    accepted_recovery_completion = (
+                        suggestion.status == "PENDING"
+                        and suggestion.id in validated_recovery_suggestion_ids
+                    )
+                    if not (terminal or accepted_recovery_completion):
+                        raise Unprocessable(
+                            "主动建议来源仍未完成；只有已完成且当前重评通过的恢复 FollowUp 可以覆盖其 PENDING 状态"
+                        )
+                elif suggestion.status not in {"DISMISSED", "EXPIRED"}:
+                    raise Unprocessable("主动建议来源尚未全部驳回或过期，不能关闭风险")
+
+        proof["follow_ups"] = completion_proofs
+        proof["active_plan"] = (
+            {
+                "plan_version_id": str(trip.active_plan_version_id),
+                "trip_version": trip.version,
+            }
+            if basis == "FOLLOW_UP_COMPLETED" and any(
+                row.source_type == "APPOINTMENT_RECOVERY" for row in rows
             )
-            if any(row.status not in allowed_suggestion_statuses for row in suggestions):
-                raise Unprocessable("主动建议来源仍未完成或驳回，不能仅凭 FollowUp 关闭风险")
-    elif basis == "TRIP_CLOSED":
+            else None
+        )
+        proof["validated_source_suggestion_ids"] = sorted(
+            str(item) for item in validated_recovery_suggestion_ids
+        )
+        return proof
+
+    if basis == "TRIP_CLOSED":
         if trip.status not in {"COMPLETED", "CANCELLED"}:
             raise Unprocessable("出行尚未完成或取消")
-    elif basis in {"HUMAN_ATTESTATION", "FALSE_POSITIVE_CONFIRMED"}:
+        proof["trip_status"] = trip.status
+        return proof
+
+    if basis in {"HUMAN_ATTESTATION", "FALSE_POSITIVE_CONFIRMED"}:
         if basis == "FALSE_POSITIVE_CONFIRMED":
             suggestion_ids = [
                 UUID(str(ref["id"]))
@@ -2784,8 +3035,12 @@ def _validate_resolution(
                     row.status not in {"COMPLETED", "DISMISSED"} for row in follow_up_rows
                 ):
                     raise Unprocessable("仍有未完成或未驳回的来源 FollowUp，不能关闭误报风险")
-    else:
-        raise Unprocessable("必须提供有效的风险关闭依据")
+            proof["dismissed_suggestion_ids"] = sorted(str(item) for item in suggestion_ids)
+        else:
+            proof["human_attestation"] = True
+        return proof
+
+    raise Unprocessable("必须提供有效的风险关闭依据")
 
 
 def transition_case(
@@ -2847,6 +3102,7 @@ def transition_case(
         )
 
     now = session.scalar(select(func.clock_timestamp()))
+    resolution_evidence: dict[str, Any] | None = None
     if to_status == "WAITING_EXTERNAL":
         if next_review_at is None or next_review_at <= now:
             raise Unprocessable("等待外部确认时必须提供未来的复核时间")
@@ -2860,7 +3116,9 @@ def transition_case(
             "HUMAN_ATTESTATION",
         }:
             raise Unprocessable("RESOLVED 必须使用已完成、已验证或人工确认类关闭依据")
-        _validate_resolution(session, case, trip, basis=resolution_basis)
+        resolution_evidence = _validate_resolution(
+            session, case, trip, basis=resolution_basis
+        )
         case.resolution_basis = resolution_basis
         case.resolution_note = note.strip()
         case.resolved_at = now
@@ -2868,7 +3126,9 @@ def transition_case(
     elif to_status == "DISMISSED":
         if resolution_basis not in {"FALSE_POSITIVE_CONFIRMED", "FOLLOW_UP_DISMISSED"}:
             raise Unprocessable("驳回风险必须基于已驳回的建议或已驳回的来源跟进项")
-        _validate_resolution(session, case, trip, basis=resolution_basis)
+        resolution_evidence = _validate_resolution(
+            session, case, trip, basis=resolution_basis
+        )
         case.dismissed_at = now
         case.resolution_basis = resolution_basis or "HUMAN_DISMISSED"
         case.resolution_note = note.strip()
@@ -2901,6 +3161,7 @@ def transition_case(
         detail={
             "resolution_basis": resolution_basis,
             "next_review_at": next_review_at.isoformat() if next_review_at else None,
+            "resolution_evidence": resolution_evidence,
         },
     )
     session.flush()

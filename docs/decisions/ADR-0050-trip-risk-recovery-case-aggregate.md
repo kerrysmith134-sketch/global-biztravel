@@ -61,3 +61,14 @@
 - iOS 只展示服务端阶段投影与证据引用，不自行推断候选计划已激活，也不以 Job 成功或计划激活代替客户独立确认。
 - Plan Change 的 Job.result.plan_version_id 必须反向绑定到 PlanVersion.job_id；候选 PlanVersion 的 organization、Trip、trip_version 与 Job payload/result 一致。候选 DRAFT 只有在原基础 Plan 仍为当前 ACTIVE 时才可提交人工激活；激活后只有当前 Trip.active_plan_version_id 指向候选 PlanVersion 才能投影为已激活。
 - Reassessment 的 AgentRun.output 在初始 Workflow/AgentRun 创建后会追加 Evidence IDs；初始 dict 已进入 ORM committed snapshot 后不得原地修改，必须基于未变更的初始值构造独立 final_output 再替换 JSONB 属性，避免 committed snapshot 一起变化导致更新被判为相等。Risk Readiness 重新从 Evidence 表解析后，必须能逐项匹配 AgentRun 的 evidence_ids manifest；缺失或不一致 fail closed。
+
+## H2.26.6 补充：激活后重新评估与人工关闭必须形成完整证据闭环
+
+- Reassessment 不仅核验 AgentRun / Workflow / Evidence 自身相互一致，还必须实时绑定 Trip.active_plan_version_id、该版本的 PlanVersion.status=ACTIVE、PlanVersion.trip_version == Trip.version，以及 AgentRun.output.input_snapshot.base_trip_version == Trip.version。当前活动计划指针或 Trip 输入版本变化后，历史重评必须投影为 STALE，不能被展示或用于关闭风险。
+- Evidence Manifest 必须与当前 FollowUp + AgentRun 对应的实际 Evidence 行 ID 集合完全相等；缺失 ID、意外 ID、重复 ID 都是完整性失败，不能只验证“声明清单包含必需项”。
+- REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION 表示在当前 ACTIVE Plan 上重评已通过且证据链 VERIFIED，但不意味着 FollowUp 已完成。该状态可在 FollowUp 仍为 OPEN / IN_PROGRESS 时出现，行动完成数、FollowUp 状态与风险关闭授权分别展示。
+- 对 Appointment Recovery 风险，FOLLOW_UP_COMPLETED 关闭依据必须同时具备：FollowUp 终态 COMPLETED、completed_by_user_id / completed_at、匹配的人工 VisitFollowUpEvent(COMPLETED)，以及与当前 ACTIVE Plan / Trip Version 完全匹配的最新清洁重评。
+- 只有由该已接受 Recovery FollowUp 明确回链的 PENDING ProactiveSuggestion 才能被视为已由 FollowUp 覆盖；其他未终结的建议仍阻止关闭。系统不把 Suggestion 偷偷改为 EXECUTED，也不把 Agent 输出当成人类完成动作。
+- Risk Case 的 RESOLVED 事件必须持久化结构化 resolution_evidence：FollowUp 完成事件及执行人、来源 Recovery AgentRun / Suggestion、Reassessment Workflow / AgentRun / input SHA-256、当前 PlanVersion / Trip Version 和 Evidence IDs。该信息进入 append-only Case Event，供审计和后续复盘。
+- 真实集成测试覆盖激活前旧重评 stale、激活后重评 clear 但 FollowUp 仍 open、Evidence Manifest 意外 ID 篡改失败、完成前关闭被拒绝、人工完成后 Case 仍不自动关闭、最后由人工带版本号关闭并核验结构化证据。
+- 无新增数据库迁移或实体；复用现有 TripRiskCaseEvent.detail JSONB 与 FollowUp / AgentRun / Workflow / Evidence 审计数据。

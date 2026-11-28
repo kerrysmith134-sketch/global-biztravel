@@ -599,3 +599,14 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
 - 无新增数据库迁移或实体；复用 PLAN_CHANGE Workflow、BackgroundJob、PlanVersion、Trip、VisitFollowUp、Reassessment AgentRun 和现有证据链。
 - Recovery Reassessment 的 Evidence Manifest 在 Evidence 写入后再持久化到 AgentRun.output。AgentRun 初始 output dict 已进入 ORM committed snapshot 后，不能再原地追加 evidence_ids；必须基于未修改的初始快照构造独立 final_output 并替换 JSONB 属性，否则 committed snapshot 会一起被原地改写，赋值比较时可能被误判为未变更。集成测试回读数据库，要求 AgentRun.output.evidence_ids 与当前 FollowUp 的三类核心 Evidence + 可选客户窗口 Attestation 行 ID 集合完全一致。
 - **验证状态：** 代码、集成测试、iOS 展示与文档已推送 main。以最新 HEAD 的 GitHub Backend Static/Type/Contract/Docs、PostgreSQL Migration/pytest 和 iOS SwiftLint/Build/XCTest 实际结果为准；Checks 完成前不标记通过或生产就绪。
+
+### 2026-11-28 H2.26.6 — Post-activation reassessment & human resolution closure
+
+- Reassessment 现在绑定当前 Trip.active_plan_version_id、真实 ACTIVE PlanVersion、Plan/Trip Version 和重评输入快照；旧 Plan / Trip 版本不匹配时投影 STALE，不允许把历史清洁结果继续作为当前决策。
+- Evidence Manifest 从“包含必需 ID”升级为精确集合校验；缺失、额外、重复 Evidence ID 均返回完整性失败。
+- 当前 ACTIVE Plan 上重评通过后，即使 FollowUp 仍为 OPEN，也明确投影 REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION。Agent 清洁结果不代替人工完成任务。
+- FOLLOW_UP_COMPLETED 对 Appointment Recovery 增加服务端强校验：FollowUp 必须有人工完成者、完成时间和匹配的 COMPLETED 审计事件；最新 Reassessment 必须 VERIFIED 且与当前 ACTIVE Plan / Trip Version 相同。
+- 已接受恢复 FollowUp 关联的 PENDING Suggestion 只有在其原 Recovery AgentRun 明确回链、FollowUp 已人工完成、当前重评清洁时才可被覆盖；没有自动把 Suggestion 状态改为 EXECUTED。
+- Case RESOLVED 事件记录结构化关闭证据，包括人工完成审计、来源 AgentRun / Suggestion、重评 Workflow / AgentRun / SHA-256、Plan/Trip Version 和 Evidence ID Manifest。
+- 无新增迁移或业务实体，复用现有事件与 Evidence 数据。
+- **验证状态：** 代码、真实 API 集成测试与 ADR 已更新并推送后，以最新 HEAD 的 Backend 静态/类型/契约/Docs、PostgreSQL migration/pytest、iOS SwiftLint/Build/XCTest 实际结果为准；CI 完成前不标记通过或生产就绪。

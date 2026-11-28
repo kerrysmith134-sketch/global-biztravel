@@ -1728,6 +1728,162 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         assert activated_plan_state["candidate_plan_status"] == "ACTIVE"
         assert activated_plan_state["active_plan_version_id"] == candidate_plan_id
         assert activated_case["status"] != "RESOLVED"
+        old_reassessment = activated_readiness["actions"][0]["reassessment"]
+        assert old_reassessment["status"] == "REASSESSMENT_STALE"
+        assert "REASSESSMENT_CURRENT_ACTIVE_PLAN_POINTER_CHANGED" in old_reassessment["reasons"]
+        assert "REASSESSMENT_CURRENT_TRIP_VERSION_CHANGED" in old_reassessment["reasons"]
+
+        # Activation is not resolution: a pre-activation reassessment cannot close the Case.
+        premature_close = client.post(
+            f"/v1/trips/{trip_id}/risk-cases/{activated_case['id']}:transition",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json={
+                "expected_version": activated_case["version"],
+                "to_status": "RESOLVED",
+                "note": "Old reassessment is stale after plan activation.",
+                "resolution_basis": "FOLLOW_UP_COMPLETED",
+            },
+        )
+        assert premature_close.status_code == 422, premature_close.text
+
+        # Re-run against the newly active PlanVersion and current Trip input snapshot.
+        post_activation_reassessment = client.post(
+            f"/v1/visit-follow-ups/{follow_up_id}:reassess",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json=request_payload,
+        )
+        assert post_activation_reassessment.status_code == 201, post_activation_reassessment.text
+        post_activation_result = post_activation_reassessment.json()
+        assert post_activation_result["decision"] == "REASSESSMENT_CLEARED"
+        assert post_activation_result["current_plan_version_id"] == candidate_plan_id
+        assert post_activation_result["input_snapshot"]["base_trip_version"] == plan_change_result["trip_version"]
+
+        post_activation_reconcile = client.post(
+            f"/v1/trips/{trip_id}/risk-cases:reconcile",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+        )
+        assert post_activation_reconcile.status_code == 200, post_activation_reconcile.text
+        post_activation_feed = client.get(
+            f"/v1/trips/{trip_id}/risk-cases", headers=headers()
+        )
+        assert post_activation_feed.status_code == 200, post_activation_feed.text
+        post_activation_case = next(
+            item for item in post_activation_feed.json()["items"]
+            if item["case_key"] == f"external_signal:{original_signal_id}"
+        )
+        post_activation_readiness = post_activation_case["context"]["recovery_readiness"]
+        assert post_activation_readiness["status"] == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+        post_action = post_activation_readiness["actions"][0]
+        assert post_action["follow_up_status"] == "OPEN"
+        assert post_action["reassessment"]["integrity_status"] == "VERIFIED"
+        assert post_action["reassessment"]["status"] == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+        assert post_activation_case["status"] != "RESOLVED"
+
+        # A clear Agent result is still not a human completion or resolution.
+        open_follow_up_close = client.post(
+            f"/v1/trips/{trip_id}/risk-cases/{post_activation_case['id']}:transition",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json={
+                "expected_version": post_activation_case["version"],
+                "to_status": "RESOLVED",
+                "note": "FollowUp remains open despite a clear reassessment.",
+                "resolution_basis": "FOLLOW_UP_COMPLETED",
+            },
+        )
+        assert open_follow_up_close.status_code == 422, open_follow_up_close.text
+
+        # The evidence manifest is an exact set, not a list that may contain unrelated IDs.
+        with org_session(UUID(ORG_A)) as session:
+            post_run = session.get(AgentRun, UUID(post_activation_result["agent_run_id"]))
+            assert post_run is not None
+            original_output = deepcopy(post_run.output)
+            forged_output = deepcopy(original_output)
+            forged_output["evidence_ids"].append(str(uuid.uuid4()))
+            post_run.output = forged_output
+        tampered_manifest_reconcile = client.post(
+            f"/v1/trips/{trip_id}/risk-cases:reconcile",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+        )
+        assert tampered_manifest_reconcile.status_code == 200, tampered_manifest_reconcile.text
+        tampered_manifest_feed = client.get(
+            f"/v1/trips/{trip_id}/risk-cases", headers=headers()
+        )
+        assert tampered_manifest_feed.status_code == 200, tampered_manifest_feed.text
+        tampered_manifest_case = next(
+            item for item in tampered_manifest_feed.json()["items"]
+            if item["case_key"] == f"external_signal:{original_signal_id}"
+        )
+        tampered_reassessment = tampered_manifest_case["context"]["recovery_readiness"]["actions"][0]["reassessment"]
+        assert tampered_reassessment["integrity_status"] == "FAILED"
+        assert any(
+            reason.startswith("REASSESSMENT_EVIDENCE_MANIFEST_UNEXPECTED_IDS:")
+            for reason in tampered_reassessment["reasons"]
+        )
+        with org_session(UUID(ORG_A)) as session:
+            post_run = session.get(AgentRun, UUID(post_activation_result["agent_run_id"]))
+            assert post_run is not None
+            post_run.output = original_output
+        restored_manifest_reconcile = client.post(
+            f"/v1/trips/{trip_id}/risk-cases:reconcile",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+        )
+        assert restored_manifest_reconcile.status_code == 200, restored_manifest_reconcile.text
+        restored_manifest_feed = client.get(
+            f"/v1/trips/{trip_id}/risk-cases", headers=headers()
+        )
+        assert restored_manifest_feed.status_code == 200, restored_manifest_feed.text
+        post_activation_case = next(
+            item for item in restored_manifest_feed.json()["items"]
+            if item["case_key"] == f"external_signal:{original_signal_id}"
+        )
+        assert post_activation_case["context"]["recovery_readiness"]["status"] == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+
+        completed_follow_up = client.patch(
+            f"/v1/visit-follow-ups/{follow_up_id}",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json={
+                "status": "COMPLETED",
+                "note": "Reassessed on the active plan and the customer visit can proceed.",
+            },
+        )
+        assert completed_follow_up.status_code == 200, completed_follow_up.text
+        assert completed_follow_up.json()["status"] == "COMPLETED"
+        assert completed_follow_up.json()["completed_by_user_id"] == USER_A
+        assert completed_follow_up.json()["completed_at"] is not None
+        still_open_feed = client.get(
+            f"/v1/trips/{trip_id}/risk-cases", headers=headers()
+        )
+        assert still_open_feed.status_code == 200, still_open_feed.text
+        still_open_case = next(
+            item for item in still_open_feed.json()["items"]
+            if item["case_key"] == f"external_signal:{original_signal_id}"
+        )
+        assert still_open_case["status"] != "RESOLVED"
+
+        # Explicit human Case closure must carry both task completion and fresh reassessment proof.
+        resolved = client.post(
+            f"/v1/trips/{trip_id}/risk-cases/{still_open_case['id']}:transition",
+            headers=headers(**{"Idempotency-Key": str(uuid.uuid4())}),
+            json={
+                "expected_version": still_open_case["version"],
+                "to_status": "RESOLVED",
+                "note": "Human confirms the recovery task is complete under the active plan.",
+                "resolution_basis": "FOLLOW_UP_COMPLETED",
+            },
+        )
+        assert resolved.status_code == 200, resolved.text
+        assert resolved.json()["case"]["status"] == "RESOLVED"
+        assert resolved.json()["case"]["resolution_basis"] == "FOLLOW_UP_COMPLETED"
+        resolution_event = resolved.json()["event"]
+        assert resolution_event["actor_type"] == "USER"
+        assert resolution_event["actor_user_id"] == USER_A
+        resolution_proof = resolution_event["detail"]["resolution_evidence"]
+        assert resolution_proof["active_plan"]["plan_version_id"] == candidate_plan_id
+        assert resolution_proof["active_plan"]["trip_version"] == plan_change_result["trip_version"]
+        assert resolution_proof["follow_ups"][0]["follow_up_id"] == follow_up_id
+        assert resolution_proof["follow_ups"][0]["completed_by_user_id"] == USER_A
+        assert resolution_proof["follow_ups"][0]["recovery_reassessment"]["agent_run_id"] == post_activation_result["agent_run_id"]
+        assert resolution_proof["follow_ups"][0]["recovery_reassessment"]["evidence_ids"] == post_activation_result["evidence_ids"]
 
         # A second request using the original recommendation/version must fail closed.
         duplicate_submission = client.post(
@@ -1740,9 +1896,10 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         read_feed = client.get(f"/v1/visits/{visit_id}/follow-ups", headers=headers())
         assert read_feed.status_code == 200, read_feed.text
         item = next(row for row in read_feed.json()["items"] if row["id"] == follow_up_id)
-        assert item["latest_reassessment"]["decision"] == "PLAN_CHANGE_RECOMMENDATION_READY"
+        assert item["latest_reassessment"]["decision"] == "REASSESSMENT_CLEARED"
+        assert item["latest_reassessment"]["current_plan_version_id"] == candidate_plan_id
         assert any(event["event_type"] == "REASSESSED" for event in item["events"])
-        assert item["status"] == "OPEN"
+        assert item["status"] == "COMPLETED"
         after_trip = client.get(f"/v1/trips/{trip_id}", headers=headers()).json()
         assert after_trip["version"] == plan_change_result["trip_version"]
         assert after_trip["version"] > trip_before["version"]
