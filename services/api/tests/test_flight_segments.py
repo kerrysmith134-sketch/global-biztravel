@@ -1757,6 +1757,14 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         assert post_activation_result["decision"] == "REASSESSMENT_CLEARED"
         assert post_activation_result["current_plan_version_id"] == candidate_plan_id
         assert post_activation_result["input_snapshot"]["base_trip_version"] == plan_change_result["trip_version"]
+        shared_evidence_ids = set(result["evidence_ids"]).intersection(
+            post_activation_result["evidence_ids"]
+        )
+        assert len(shared_evidence_ids) == 1
+        with org_session(UUID(ORG_A)) as session:
+            reused_source_evidence = session.get(Evidence, UUID(next(iter(shared_evidence_ids))))
+            assert reused_source_evidence is not None
+            assert reused_source_evidence.kind == "FLIGHT_OPERATIONAL_UPDATE"
 
         post_activation_reconcile = client.post(
             f"/v1/trips/{trip_id}/risk-cases:reconcile",
