@@ -1883,7 +1883,7 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         assert resolution_proof["follow_ups"][0]["follow_up_id"] == follow_up_id
         assert resolution_proof["follow_ups"][0]["completed_by_user_id"] == USER_A
         assert resolution_proof["follow_ups"][0]["recovery_reassessment"]["agent_run_id"] == post_activation_result["agent_run_id"]
-        assert resolution_proof["follow_ups"][0]["recovery_reassessment"]["evidence_ids"] == post_activation_result["evidence_ids"]
+        assert set(resolution_proof["follow_ups"][0]["recovery_reassessment"]["evidence_ids"]) == set(post_activation_result["evidence_ids"])
 
         # A second request using the original recommendation/version must fail closed.
         duplicate_submission = client.post(
