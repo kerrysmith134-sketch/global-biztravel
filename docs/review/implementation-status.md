@@ -68,6 +68,7 @@
 | `make e2e` | 创建 → 导入 → 求解 → 激活 → 记录 → 同步 → 纪要 → 复盘 → 指标 → 审计，全部通过 |
 | `make bench` | N3 实例族 8 实例全门禁通过（覆盖/能力声明/确定性/金目标基线，2026-11-10 实测）：启发式全族 p50 ≤1.8ms；ortools 快实例 6.5ms~8.9s、corridor_rhine_12 39.4s。**实测发现**：`solver_budget_seconds` 是解数量预算而非墙钟，DFS+GLS 在 n≥12 后墙钟指数级（详见 `docs/architecture/performance.md` §3）。快速跑：`make bench ARGS="--skip-ortools"` |
 | `make ios-build` | BUILD SUCCEEDED（2026-11-25 GitHub Actions #681） |
+| iOS UI 自动化 | **12 / 12 全部通过**（2026-11-29 本机，806.8s；真实后端 + Worker + 五 Tab 新 IA） |
 | iOS 单元测试 | **173 tests / 0 failures**（2026-11-29 本机 `xcodebuild test`，`GlobalTravelOSTests.xctest` 实际执行完毕）。历史基线：2026-11-25 CI 为 154 tests / 0 failures |
 | `make ios-test`（历史完整运行） | **46 单测 + 9 条 UI 用例整轮全绿**（598s，连接真实后端，经 `scripts/ios_test_guard.sh` 保护；链式 207s、AT-007/008 专项 131s）。这是 2026-11-09 的完整运行记录，不代表本轮 CI 执行了 UI 运行时。 |
 | `swiftlint lint` | 2026-11-25 CI #45690696356：141 个 Swift 文件报告 **77 条 warning、0 serious**；11 条既有 serious violation 已固定在版本化 `swiftlint-baseline.json` 中；新增 serious violation 仍会失败，普通 warning debt 仍可见。 |

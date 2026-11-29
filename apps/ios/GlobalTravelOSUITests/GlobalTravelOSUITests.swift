@@ -140,7 +140,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         )
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
 
-        let seedTrip = app.staticTexts[setup.tripName]
+        let seedTrip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(seedTrip.waitForExistence(timeout: 15), "测试出行未出现在列表中")
         seedTrip.tap()
         XCTAssertTrue(tripDetailReady(app), "种子出行详情未加载")
@@ -175,10 +175,14 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
         XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
+
+        // 地图改期用例需要取消一个拜访后仍能重求解：生成计划前补第二个拜访
+        //（激活后再补会让 trip.version 与 ACTIVE 计划不一致 → plan-changes 409）。
+        try seedSecondVisit(for: setup.tripName)
 
         XCTAssertTrue(selectTripSection(app, "计划"), "无法切到计划分区")
         let generate = app.buttons["生成新计划"]
@@ -253,9 +257,9 @@ final class GlobalTravelOSUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         nameField.typeText(tripName)
         app.buttons["创建"].tap()
-        XCTAssertTrue(app.staticTexts[tripName].waitForExistence(timeout: 20), "新建出行未出现")
+        XCTAssertTrue(app.staticTexts[tripName].firstMatch.waitForExistence(timeout: 20), "新建出行未出现")
         expectNav(app, "出行", stage: "创建后列表")
-        app.staticTexts[tripName].tap()
+        app.staticTexts[tripName].firstMatch.tap()
         expectNav(app, tripName, stage: "打开新建行程")
         XCTAssertTrue(tripDetailReady(app), "阶段失守：新建行程详情（概览未渲染）")
 
@@ -372,6 +376,9 @@ final class GlobalTravelOSUITests: XCTestCase {
 
         // AT-006：查看顺序/交通时间/费用/约束验证 + 地图与日历视图（按钮级）
         // 激活成功会触发详情重新加载（视图区短暂替换为 ProgressView），先等该区回到稳定态。
+        for _ in 0 ..< 6 where !app.staticTexts["视图"].firstMatch.exists {
+            app.swipeDown()
+        }
         XCTAssertTrue(
             app.staticTexts["视图"].firstMatch.waitForExistence(timeout: 30),
             "AT-006：计划详情「视图」区未出现（重新加载超时）"
@@ -539,7 +546,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
         XCTAssertTrue(
@@ -624,6 +631,10 @@ final class GlobalTravelOSUITests: XCTestCase {
             "AT-008：新版本未出现（重新加载后 90s 仍无比较入口）"
         )
         compareButton.tap()
+        if !app.navigationBars["版本比较"].waitForExistence(timeout: 8) {
+            // 首次点击可能落在列表滚动惯性/覆盖层上：重试一次。
+            if compareButton.isHittable { compareButton.tap() }
+        }
         XCTAssertTrue(
             app.navigationBars["版本比较"].waitForExistence(timeout: 20),
             "AT-008：版本比较页未打开"
@@ -644,7 +655,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
         XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
@@ -685,7 +696,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
         XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
@@ -769,7 +780,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         )
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "测试出行未出现在列表中")
         trip.tap()
         XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
@@ -896,7 +907,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
-        let trip = app.staticTexts[setup.tripName]
+        let trip = app.staticTexts[setup.tripName].firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "测试出行未出现在列表")
         trip.tap()
         expectNav(app, setup.tripName, stage: "打开结账测试出行")
@@ -923,16 +934,14 @@ final class GlobalTravelOSUITests: XCTestCase {
             app.staticTexts["trip.closeout.issue.EXPENSE_NOT_IN_REPORT"].exists,
             "未显示费用未纳入报销快照阻塞项"
         )
-        XCTAssertTrue(
-            app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].exists,
-            "未显示缺少原始票据提醒"
-        )
-        // 问题行在懒加载列表下方：向下滚动到出现为止再断言。
-        for _ in 0 ..< 10 where !app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].exists {
-            dragContent(app, up: true)
+        // warning 行在懒加载列表下方：先向下滚动到出现，再断言（阻塞项在上方已渲染）。
+        let receiptIssue = app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"]
+        for _ in 0 ..< 12 where !receiptIssue.exists {
+            app.swipeUp()
+            usleep(200_000)
         }
         XCTAssertTrue(
-            app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].waitForExistence(timeout: 10),
+            receiptIssue.waitForExistence(timeout: 10),
             "未显示缺少原始票据提醒"
         )
         XCTAssertTrue(app.staticTexts["EUR"].exists, "未显示原始币种汇总")
@@ -970,6 +979,31 @@ extension GlobalTravelOSUITests {
     }
 
     /// Verifies that a map-originated visit cancellation creates a server-owned draft version.
+    /// 给已存在的行程补第二个拜访（生成计划前调用，避免破坏 ACTIVE 计划与 trip.version 的一致性）。
+    func seedSecondVisit(for tripName: String) throws {
+        let place = try postJSON(
+            "http://127.0.0.1:8080/v1/places",
+            body: [
+                "name": "地图改期备用地点 \(Int(Date().timeIntervalSince1970))",
+                "city": "Munich",
+                "country_code": "DE",
+                "lat": 48.1351,
+                "lon": 11.582,
+            ]
+        )
+        guard let placeId = place["id"] as? String else { return }
+        let tripId = try findTripId(named: tripName)
+        _ = try postJSON(
+            "http://127.0.0.1:8080/v1/trips/\(tripId)/visits",
+            body: [
+                "place_id": placeId,
+                "title": "地图改期备用拜访",
+                "objective": "保障取消后仍可重求解",
+                "service_minutes": 60,
+            ]
+        )
+    }
+
     func performMapVisitCancellationFlow(_ app: XCUIApplication, tripName: String) throws {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars[tripName].waitForExistence(timeout: 15), "计划详情未能返回行程详情")
@@ -990,10 +1024,20 @@ extension GlobalTravelOSUITests {
         XCTAssertTrue(missionPicker.waitForExistence(timeout: 10), "地图没有 Mission 选择器")
         missionPicker.tap()
         let missionOption = app.buttons[tripName].firstMatch
-        // Mission 菜单可能很长（开发库累积多趟出行）：在菜单内滚动查找。
+        // Mission 菜单是 CollectionView（开发库累积多趟出行，目标常在下方）：
+        // 在菜单容器内滚动查找（整页 swipe 会关闭菜单）。
+        let menuScroll = app.collectionViews.firstMatch
+        // 菜单打开时的滚动位置不定（可能已滚过目标）：先回顶再向下扫描。
         for _ in 0 ..< 10 where !missionOption.exists {
-            app.swipeUp()
-            usleep(300_000)
+            if menuScroll.exists { menuScroll.swipeDown() } else { app.swipeDown() }
+            usleep(150_000)
+        }
+        for _ in 0 ..< 24 where !missionOption.exists {
+            if menuScroll.exists { menuScroll.swipeUp() } else { app.swipeUp() }
+            usleep(150_000)
+        }
+        if !missionOption.exists {
+            print("DEBUG-MAP-MENU:\n\(app.debugDescription)")
         }
         XCTAssertTrue(missionOption.waitForExistence(timeout: 10), "地图列表中没有当前测试 Mission")
         missionOption.tap()

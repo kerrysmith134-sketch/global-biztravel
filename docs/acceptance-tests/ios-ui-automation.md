@@ -3,15 +3,19 @@
 > **2026-11-29 同步最新 main（f439ab7，迁移 0054）后的状态**：客户端信息架构已改为五 Tab
 > **任务 / 地图 / 客户 / 简报 / 我的**，行程列表、通知中心、行动中心、研究工作区都收敛到
 > 「任务 → 更多操作」菜单；行程详情拆为 **概览/日程/计划/费用/签证** 五个分区。
-> 用例已按新 IA 适配（`openTodayWorkspace` / `openTripsWorkspace` / `selectTripSection`），
-> 本机实测 **12 条中 10 条通过**：
-> - 通过：`testAcceptanceJourneyChain`（215s）、`testCreateTripFlow`、`testExcelImportFlow`、
->   `testExpenseEntryFlow`、`testLaunchBrowseSeedTripAndSyncCenter`、`testPlanChangeAndDiffFlow`、
->   `testPreparedTripBriefing`、`testVisitRecordSubmissionFlow`、`LocalModeUITests` 2 条；
-> - 仍待适配：`testGenerateAndActivatePlan`（地图 Mission 选择器在开发库长菜单中定位不稳）、
->   `testTripCloseoutReadinessFlow`（懒加载列表里的 warning 行定位不稳）。
-> 另修复了一个**测试自身的系统性缺陷**：setUp 里的 `app.tap()` 会点中 Mission 卡片
-> 直接进入行程详情，导致后续"首屏"断言全灭——改为点导航栏空白处触发中断监视器。
+> 用例已按新 IA 适配（`openTodayWorkspace` / `openTripsWorkspace` / `tripDetailReady` /
+> `selectTripSection`），本机实测 **12 条全部通过（Executed 12 tests, 0 failures, 806.8s）**。
+>
+> 适配与修复要点：
+> - 全部旧「出行 Tab」入口（22 处）改为「任务 → 更多操作 → 行程管理」；
+> - 简报/记录（日程）、生成计划（计划）、记一笔费用/结账就绪度（费用）先切分区；
+> - 修复测试自身系统性缺陷：setUp 的 `app.tap()` 会点中 Mission 卡片进入详情（白屏假象
+>   的真因），改为点导航栏空白处触发中断监视器；
+> - 行程名在「上次出行」卡片与列表各出现一次 → 统一 `.firstMatch`；
+> - 地图 Mission 选择器是组合 label + CollectionView 菜单（先回顶再向下扫描）；
+> - 地图改期用例在**生成计划前**补第二个拜访（取消唯一拜访会让重求解以"没有任何可规划的
+>   有效拜访"失败；激活后补会让 trip.version 与 ACTIVE 计划不一致 → plan-changes 409）；
+> - 文件选择器重试、主 App 容器发现轮询、本地模式冷启动等待放宽。
 
 前置：`make api` 与 `make worker` 正在运行（`testAcceptanceJourneyChain` / `testGenerateAndActivatePlan`
 要真实 Worker 求解，只起 API 会一直等不到计划）；每条用例用真实 HTTP 自建数据，不依赖手工种子
