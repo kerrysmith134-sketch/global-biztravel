@@ -670,6 +670,19 @@ def _plan_change_readiness(
         failures.append("PLAN_CHANGE_OPERATION_FOLLOW_UP_MISMATCH")
     if str(operation_payload.get("visit_id") or "") != str(follow_up.visit_id):
         failures.append("PLAN_CHANGE_VISIT_MISMATCH")
+    # Once the generated candidate is active, a fresh clear reassessment on that
+    # exact ACTIVE Plan is the authoritative continuation. Such a reassessment
+    # correctly has no new plan-change recommendation; do not mark the already
+    # executed historical PLAN_CHANGE workflow stale merely because that field
+    # is now absent. The candidate/active pointer and current Trip Version are
+    # verified again below before this exception can be used.
+    post_activation_clear = (
+        reassessment.get("integrity_status") == "VERIFIED"
+        and reassessment.get("status") == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+        and str(reassessment.get("plan_version_id") or "")
+        == str(trip.active_plan_version_id or "")
+        and reassessment.get("trip_version") == trip.version
+    )
     if recommendation:
         if payload.get("base_plan_version_id") != recommendation.get("base_plan_version_id"):
             failures.append("PLAN_CHANGE_BASE_PLAN_MISMATCH")
@@ -685,7 +698,7 @@ def _plan_change_readiness(
             recommendation.get("new_window_end"),
         ):
             failures.append("PLAN_CHANGE_WINDOW_END_MISMATCH")
-    else:
+    elif not post_activation_clear:
         stale_reasons.append("CURRENT_REASSESSMENT_RECOMMENDATION_NOT_AVAILABLE")
 
     raw_result_trip_version = payload.get("result_trip_version")
@@ -728,7 +741,7 @@ def _plan_change_readiness(
             failures.append("PLAN_CHANGE_BASE_PLAN_NOT_FOUND")
         elif base_plan.trip_version != payload.get("base_trip_version"):
             failures.append("PLAN_CHANGE_BASE_PLAN_TRIP_VERSION_MISMATCH")
-    if trip.version != result_trip_version:
+    if trip.version != result_trip_version and not post_activation_clear:
         stale_reasons.append("PLAN_CHANGE_INPUT_CHANGED_AFTER_SUBMISSION")
 
     job: BackgroundJob | None = None
@@ -2412,14 +2425,14 @@ def _upsert_case(
     )
     source_changed = previous_fingerprint != fingerprint
     old_status = case.status
-    active_follow_ups = [
-        row for row in group.get("follow_ups", []) if row.status in ACTIVE_FOLLOW_UP_STATUSES
-    ]
     source_suggestion = group.get("suggestion")
     if (
         source_suggestion is not None
         and source_suggestion.status == "DISMISSED"
-        and not active_follow_ups
+        # A mixed Suggestion + FollowUp Case is not a suggestion-only case.
+        # Even when every FollowUp is terminal, retain the Case until a human
+        # closes it against the complete source set and the required audit proof.
+        and not group.get("follow_ups")
         and case.status != "DISMISSED"
     ):
         case.status = "DISMISSED"
