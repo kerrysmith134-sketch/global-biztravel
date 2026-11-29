@@ -131,7 +131,11 @@ def test_pushed_suggestion_reaches_notification_inbox(client: TestClient) -> Non
 
 
 def test_withheld_suggestion_does_not_create_notification() -> None:
+    # 显式给 id：列的 uuid 默认值在 flush 时才填充，未落库时 suggestion.id 为 None，
+    # 后续 `suggestion_id == None` 会统计到其他测试残留的 NULL 行（脏库误报）。
+    suggestion_id = uuid.uuid4()
     suggestion = ProactiveSuggestion(
+        id=suggestion_id,
         organization_id=UUID(ORG_A),
         trip_id=UUID("11111111-1111-1111-1111-111111111111"),
         suggestion_type="VISA_REQUIREMENT_REMINDER",
@@ -158,6 +162,6 @@ def test_withheld_suggestion_does_not_create_notification() -> None:
         count = session.scalar(
             select(func.count())
             .select_from(Notification)
-            .where(Notification.suggestion_id == suggestion.id)
+            .where(Notification.suggestion_id == suggestion_id)
         )
     assert count == 0

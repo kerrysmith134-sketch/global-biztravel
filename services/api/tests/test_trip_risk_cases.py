@@ -863,7 +863,7 @@ def test_trip_risk_dismissal_requires_a_dismissed_source_and_is_tenant_scoped(
 ) -> None:
     trip_id, place_id, visit_id = make_trip(client)
     try:
-        suggestion_id, _, _ = seed_flight_recovery_sources(trip_id, visit_id)
+        suggestion_id, _, follow_up_id = seed_flight_recovery_sources(trip_id, visit_id)
         reconciled = client.post(
             f"/v1/trips/{trip_id}/risk-cases:reconcile",
             headers=headers(key=str(uuid.uuid4())),
