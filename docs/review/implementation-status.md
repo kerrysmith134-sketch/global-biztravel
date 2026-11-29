@@ -615,3 +615,10 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
 - 关闭依据隔离：只要风险 Case 含 Appointment Recovery FollowUp 来源，通用 `PLAN_REVALIDATED` / `HUMAN_ATTESTATION` 就无法绕过 FollowUp 的当前计划重评与人工完成；集成测试覆盖两种绕行请求均返回 422。
 
 - 新版本航班重评前增加显式绑定步骤：激活 PlanVersion 后，出行人必须将机票段重新绑定到该版本的 AIR PlanTravelLeg；无当前版本绑定时系统继续 REVIEW_REQUIRED，不继承或猜测历史绑定。集成测试覆盖人工重绑定与新计划上的重评。
+
+#### H2.26.6 回归加固（2026-11-29）
+
+- 修正激活后最新 Reassessment 已在当前 ACTIVE Plan / Trip Version 上 VERIFIED 且清洁时，旧 PLAN_CHANGE workflow 因历史 recommendation 字段为空而错误覆盖整体状态为 PLAN_CHANGE_STALE 的问题。只有计划指针与版本绑定均匹配时，清洁复评才可作为后续阶段依据；计划激活前的旧复评仍保持 STALE。
+- 修正 Suggestion + FollowUp 复合 Case 的提前驳回：建议被驳回且 FollowUp 不再处于活动状态时，不再将复合 Case 自动标为 DISMISSED；必须由人工关闭命令核验全部 FollowUp 审计事件和所有来源 Suggestion 状态。纯 Suggestion Case 的自动驳回行为保持不变。
+- 新增回归断言：复合 Case 的 Suggestion 单独被驳回时 Case 仍开放；FollowUp 驳回后在执行完整人工关闭前仍不进入终态；激活后清洁复评必须同时保持候选版本、ACTIVE Plan 指针、Trip Version 的绑定。
+- **验证状态：** 修复已推送后，必须以本次 HEAD 的 Backend full PostgreSQL/pytest 与 iOS 全流程 Checks 为准；尚未完成的 CI 不得标记生产就绪。
