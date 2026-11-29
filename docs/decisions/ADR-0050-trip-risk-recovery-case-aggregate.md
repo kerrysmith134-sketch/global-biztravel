@@ -77,3 +77,5 @@
 - 对带有 Appointment Recovery FollowUp 来源的 Case，通用 `PLAN_REVALIDATED` 与 `HUMAN_ATTESTATION` 不再具备关闭权限；它们不能绕过当前活动计划上的重新评估及 FollowUp 人工完成。仍保留给非预约恢复来源风险使用；`TRIP_CLOSED` 与明确的 FollowUp 完成 / 驳回依据按各自规则处理。
 
 - 激活一个新的 PlanVersion 不会继承旧版本的 FlightSegmentPlanBinding。航班影响重新评估前，出行人必须通过现有人工确认接口将机票段重新绑定到新 ACTIVE 计划的 AIR PlanTravelLeg；缺少当前版本绑定时，系统应保留 REVIEW_REQUIRED，而不是猜测或自动迁移旧绑定。H2.26.6 集成测试真实调用该接口并校验 actor、PlanVersion 与 AIR leg。
+- 对同时聚合 ProactiveSuggestion 与 VisitFollowUp 的复合 Case，建议被驳回不等于整个 Case 已可关闭。即使所有 FollowUp 都进入终态，也必须保留复合 Case，直到人工关闭命令核验完整来源集合；FOLLOW_UP_DISMISSED 要求全部来源 FollowUp 有人工 DISMISSED 事件，且全部来源 Suggestion 已 DISMISSED / EXPIRED。只有不含 FollowUp 的 suggestion-only Case 才可依据建议驳回自动进入 DISMISSED。
+- 当 PLAN_CHANGE 候选版本已激活，且当前最新 Reassessment 的完整性为 VERIFIED、PlanVersion 指向当前 ACTIVE Plan、Trip Version 与当前 Trip 一致、结果为 REASSESSMENT_CLEARED 时，旧 PLAN_CHANGE workflow 的历史推荐字段缺失不应覆盖为 PLAN_CHANGE_STALE。最终关闭仍要求 FollowUp 人工完成与完整关闭证据。
