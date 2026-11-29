@@ -1826,6 +1826,11 @@ def test_accepted_recovery_follow_up_reassesses_with_fresh_flight_and_attested_w
         assert post_action["follow_up_status"] == "OPEN"
         assert post_action["reassessment"]["integrity_status"] == "VERIFIED"
         assert post_action["reassessment"]["status"] == "REASSESSMENT_CLEARED_PENDING_HUMAN_RESOLUTION"
+        assert post_action["reassessment"]["plan_version_id"] == candidate_plan_id
+        assert post_action["reassessment"]["trip_version"] == plan_change_result["trip_version"]
+        assert post_action["plan_change"]["status"] == "PLAN_CHANGE_ACTIVATED_REASSESSMENT_REQUIRED"
+        assert post_action["plan_change"]["candidate_plan_status"] == "ACTIVE"
+        assert post_action["plan_change"]["active_plan_version_id"] == candidate_plan_id
         assert post_activation_case["status"] != "RESOLVED"
 
         # A clear Agent result is still not a human completion or resolution.
