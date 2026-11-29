@@ -393,6 +393,8 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
         )
         assert dismissed_suggestion.status_code == 200, dismissed_suggestion.text
         assert dismissed_suggestion.json()["status"] == "DISMISSED"
+        suggestion_only_dismissal = fetch_case(client, trip_id)
+        assert suggestion_only_dismissal["status"] not in {"RESOLVED", "DISMISSED"}
         dismissed_follow_up = client.patch(
             f"/v1/visit-follow-ups/{follow_up_id}",
             headers=headers(key=str(uuid.uuid4())),
@@ -406,7 +408,7 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
         assert dismissed_follow_up.json()["events"][-1]["event_type"] == "DISMISSED"
 
         dismissal_ready_case = fetch_case(client, trip_id)
-        assert dismissal_ready_case["status"] != "RESOLVED"
+        assert dismissal_ready_case["status"] not in {"RESOLVED", "DISMISSED"}
         resolved = client.post(
             f"/v1/trips/{trip_id}/risk-cases/{case['id']}:transition",
             headers=headers(key=str(uuid.uuid4())),
