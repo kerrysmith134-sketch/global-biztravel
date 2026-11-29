@@ -1,5 +1,18 @@
 # iOS UI 自动化（连接真实后端）
 
+> **2026-11-29 同步最新 main（f439ab7，迁移 0054）后的状态**：客户端信息架构已改为五 Tab
+> **任务 / 地图 / 客户 / 简报 / 我的**，行程列表、通知中心、行动中心、研究工作区都收敛到
+> 「任务 → 更多操作」菜单；行程详情拆为 **概览/日程/计划/费用/签证** 五个分区。
+> 用例已按新 IA 适配（`openTodayWorkspace` / `openTripsWorkspace` / `selectTripSection`），
+> 本机实测 **12 条中 10 条通过**：
+> - 通过：`testAcceptanceJourneyChain`（215s）、`testCreateTripFlow`、`testExcelImportFlow`、
+>   `testExpenseEntryFlow`、`testLaunchBrowseSeedTripAndSyncCenter`、`testPlanChangeAndDiffFlow`、
+>   `testPreparedTripBriefing`、`testVisitRecordSubmissionFlow`、`LocalModeUITests` 2 条；
+> - 仍待适配：`testGenerateAndActivatePlan`（地图 Mission 选择器在开发库长菜单中定位不稳）、
+>   `testTripCloseoutReadinessFlow`（懒加载列表里的 warning 行定位不稳）。
+> 另修复了一个**测试自身的系统性缺陷**：setUp 里的 `app.tap()` 会点中 Mission 卡片
+> 直接进入行程详情，导致后续"首屏"断言全灭——改为点导航栏空白处触发中断监视器。
+
 前置：`make api` 与 `make worker` 正在运行（`testAcceptanceJourneyChain` / `testGenerateAndActivatePlan`
 要真实 Worker 求解，只起 API 会一直等不到计划）；每条用例用真实 HTTP 自建数据，不依赖手工种子
 （`make test` / `make e2e` / `make ios-test` 会自动跑 `make seed`；UI 用例本身可不依赖种子）。

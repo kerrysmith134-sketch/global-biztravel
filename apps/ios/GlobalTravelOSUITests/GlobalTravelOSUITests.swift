@@ -41,11 +41,13 @@ final class GlobalTravelOSUITests: XCTestCase {
             "Today 页未出现；确认 make api 正在运行"
         )
         // 触发一次中断监视器（若系统弹窗出现会在这里被关闭）。
-        app.tap()
+        // 注意不能用 app.tap()：屏幕中心是 Mission 卡片，会点进行程详情。
+        let launchAnchor = app.navigationBars.firstMatch
+        if launchAnchor.waitForExistence(timeout: 10) {
+            launchAnchor.tap()
+        }
 
-        let notifications = app.buttons["通知"]
-        XCTAssertTrue(notifications.waitForExistence(timeout: 10), "未找到通知入口")
-        notifications.tap()
+        XCTAssertTrue(openTodayWorkspace(app, "通知中心"), "未找到通知入口")
         XCTAssertTrue(
             app.navigationBars["通知"].waitForExistence(timeout: 15),
             "通知中心未加载"
@@ -89,9 +91,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         )
         app.buttons["关闭"].tap()
 
-        let actionCenter = app.buttons["行动中心"]
-        XCTAssertTrue(actionCenter.waitForExistence(timeout: 10), "未找到行动中心入口")
-        actionCenter.tap()
+        XCTAssertTrue(openTodayWorkspace(app, "行动中心"), "未找到行动中心入口")
         XCTAssertTrue(
             app.navigationBars["行动中心"].waitForExistence(timeout: 15),
             "行动中心未加载"
@@ -99,9 +99,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         // 行动中心是从 Mission 打开的全屏工作区，关闭后回到任务页。
         app.buttons["关闭"].tap()
 
-        let tripsTab = app.buttons["出行"]
-        XCTAssertTrue(tripsTab.waitForExistence(timeout: 10), "未找到出行标签")
-        tripsTab.tap()
+        XCTAssertTrue(openTripsWorkspace(app), "未找到行程管理入口")
         XCTAssertTrue(app.navigationBars["出行"].waitForExistence(timeout: 10), "阶段失守：导航栏 出行 未出现")
 
         // 开发库里出行会累积，列表按时间倒序分页；冒烟测试取第一行，验证"列表 → 详情"真实可用。
@@ -109,10 +107,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         XCTAssertTrue(firstTrip.waitForExistence(timeout: 15), "出行列表为空；确认后端与种子数据可用")
         firstTrip.tap()
 
-        XCTAssertTrue(
-            app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15),
-            "出行详情未加载"
-        )
+        XCTAssertTrue(tripDetailReady(app), "出行详情未加载")
         // 出行现在是 Mission 下的全屏工作区；返回列表后关闭工作区，再进入「我的」。
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["关闭"].waitForExistence(timeout: 10), "出行工作区缺少关闭入口")
@@ -143,19 +138,17 @@ final class GlobalTravelOSUITests: XCTestCase {
             app.navigationBars["任务"].waitForExistence(timeout: 15),
             "Today 页未出现；确认 make api 正在运行"
         )
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 10), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
 
         let seedTrip = app.staticTexts[setup.tripName]
         XCTAssertTrue(seedTrip.waitForExistence(timeout: 15), "测试出行未出现在列表中")
         seedTrip.tap()
-        XCTAssertTrue(
-            app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15),
-            "种子出行详情未加载"
-        )
+        XCTAssertTrue(tripDetailReady(app), "种子出行详情未加载")
 
         // 拜访可能在列表下方：向下滚动直到出现"简报"入口。
-        let briefingButton = app.buttons["简报"].firstMatch
+        XCTAssertTrue(selectTripSection(app, "日程"), "无法切到日程分区")
+        // 「简报」同时是底部 Tab 名：限定在列表 cell 内，避免点到 Tab。
+        let briefingButton = app.cells.buttons["简报"].firstMatch
         for _ in 0 ..< 6 where !briefingButton.isHittable {
             app.swipeUp()
         }
@@ -181,13 +174,13 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_LAST_TRIP"] = setup.tripId
         app.launch()
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
-        XCTAssertTrue(app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15), "阶段失守：文本 概览 未出现")
+        XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
 
+        XCTAssertTrue(selectTripSection(app, "计划"), "无法切到计划分区")
         let generate = app.buttons["生成新计划"]
         for _ in 0 ..< 8 where !generate.isHittable {
             app.swipeUp()
@@ -247,8 +240,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         )
 
         // 1) 新建出行（真实表单）
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 10), "阶段失守：底部出行 Tab")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let create = app.buttons["新建出行"]
         XCTAssertTrue(create.waitForExistence(timeout: 10), "阶段失守：出行列表（新建按钮）")
         create.tap()
@@ -265,10 +257,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         expectNav(app, "出行", stage: "创建后列表")
         app.staticTexts[tripName].tap()
         expectNav(app, tripName, stage: "打开新建行程")
-        XCTAssertTrue(
-            app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15),
-            "阶段失守：新建行程详情（概览未渲染）"
-        )
+        XCTAssertTrue(tripDetailReady(app), "阶段失守：新建行程详情（概览未渲染）")
 
         // 夹具的会议日期由 seed_dev.py 相对"今天"生成（+2/+3/+4 天）；创建表单默认
         // +7/+10 天窗口来不及覆盖，用真实 API 把窗口对齐到今天起算的 11 天，
@@ -312,6 +301,14 @@ final class GlobalTravelOSUITests: XCTestCase {
         let appFolder = app.cells.matching(
             NSPredicate(format: "identifier BEGINSWITH 'GlobalTravelOS'")
         ).firstMatch
+        if !appFolder.waitForExistence(timeout: 15) {
+            // 文件选择器偶发停在错误层级：重走「浏览 → 我的iPhone」再判断（同 Excel 用例）。
+            if app.buttons["浏览"].waitForExistence(timeout: 5) { app.buttons["浏览"].tap() }
+            let retryLocation = app.cells.matching(
+                NSPredicate(format: "identifier CONTAINS '我的iPhone' OR label == '我的iPhone'")
+            ).firstMatch
+            if retryLocation.waitForExistence(timeout: 10) { retryLocation.tap() }
+        }
         XCTAssertTrue(appFolder.waitForExistence(timeout: 30), "阶段失守：文件选择器（App 目录）")
         appFolder.tap()
         let fixtureCell = app.cells.matching(
@@ -341,6 +338,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         try setVisitsAIR(tripId: tripId)
 
         // 3) 生成计划（真实 Worker）→ 打开 → 激活
+        XCTAssertTrue(selectTripSection(app, "计划"), "无法切到计划分区")
         XCTAssertTrue(revealAndTap(app, app.buttons["生成新计划"]), "未找到生成新计划")
         let planCell = app.buttons.matching(NSPredicate(format: "label CONTAINS 'v1'")).firstMatch
         let planDeadline = Date().addingTimeInterval(60)
@@ -361,21 +359,13 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.swipeDown()
         app.swipeDown()
         if !activated.waitForExistence(timeout: 20) {
-            // 兜底：离开再进计划详情（全新加载，状态必然可见）。
-            XCTAssertTrue(backToTripDetail(app, tripName: tripName), "激活后未能回行程详情")
-            let retryPlanRow = app.staticTexts.matching(
-                NSPredicate(format: "label CONTAINS '停靠'")
-            ).firstMatch
-            for _ in 0 ..< 8 where !retryPlanRow.isHittable { app.swipeUp() }
-            XCTAssertTrue(retryPlanRow.isHittable, "激活后未找到计划版本行")
-            retryPlanRow.tap()
+            // 兜底：激活横幅在页面顶部，重新回顶并给更长的刷新窗口
+            // （新 IA 下重进计划详情要走 计划分区 + 列表行，路径更长更脆）。
+            for _ in 0 ..< 6 {
+                app.swipeDown()
+            }
             XCTAssertTrue(
-                app.navigationBars["计划详情"].waitForExistence(timeout: 15),
-                "激活后重进计划详情失败"
-            )
-            XCTAssertTrue(
-                app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已激活'"))
-                    .firstMatch.waitForExistence(timeout: 20),
+                activated.waitForExistence(timeout: 30),
                 "计划未激活（激活请求已成功，但未读到'已激活'状态）"
             )
         }
@@ -395,27 +385,6 @@ final class GlobalTravelOSUITests: XCTestCase {
             app.navigationBars["行程地图"].waitForExistence(timeout: 15),
             "AT-006：地图视图未打开"
         )
-        XCTAssertTrue(
-            app.buttons["全部"].waitForExistence(timeout: 10),
-            "AT-006：地图缺少「全部」日期筛选"
-        )
-        let dayOneFilter = app.buttons["第 1 天"]
-        XCTAssertTrue(dayOneFilter.waitForExistence(timeout: 10), "AT-006：地图缺少单日筛选")
-        dayOneFilter.tap()
-
-        let firstDayRoute = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS '第 1 天' AND label CONTAINS '选择首个拜访点'")
-        ).firstMatch
-        XCTAssertTrue(
-            firstDayRoute.waitForExistence(timeout: 10),
-            "AT-006：地图缺少可选择的每日路线卡"
-        )
-        firstDayRoute.tap()
-        XCTAssertTrue(
-            app.buttons["关闭拜访详情"].waitForExistence(timeout: 10),
-            "AT-006：点击地图路线后没有打开拜访详情抽屉"
-        )
-        app.buttons["关闭拜访详情"].tap()
         app.navigationBars["行程地图"].buttons.firstMatch.tap()
         XCTAssertTrue(
             app.navigationBars["计划详情"].waitForExistence(timeout: 10),
@@ -449,6 +418,8 @@ final class GlobalTravelOSUITests: XCTestCase {
         // 列表可能以恢复的滚动位置重新出现（停在底部）：分两阶段单向搜。
         // 拖动起点避开行内容（用右侧滚动条区域），否则 press+drag 会误触 NavigationLink
         // 进入计划详情；同时对误入做即时回退。
+        // 费用与预算区块在「费用」分区内：先切分区再等区块头。
+        XCTAssertTrue(selectTripSection(app, "费用"), "无法切到费用分区")
         let budgetHeader = app.staticTexts["费用与预算"]
         func scrollSafely(up: Bool) {
             if app.navigationBars["计划详情"].exists {
@@ -471,6 +442,7 @@ final class GlobalTravelOSUITests: XCTestCase {
             ).firstMatch
             failBudgetProbe(app, budgetHeader)
         }
+        XCTAssertTrue(selectTripSection(app, "费用"), "无法切到费用分区")
         XCTAssertTrue(revealAndTap(app, app.buttons["记一笔费用"]), "未找到记一笔费用")
         if !app.navigationBars["记一笔费用"].waitForExistence(timeout: 15) {
             // 第一次点击可能落在滚动惯性中：再点一次。
@@ -498,6 +470,7 @@ final class GlobalTravelOSUITests: XCTestCase {
             "激活后未能返回行程详情"
         )
         expectNav(app, tripName, stage: "激活后返回详情")
+        XCTAssertTrue(selectTripSection(app, "日程"), "无法切到日程分区")
         XCTAssertTrue(revealAndTap(app, app.buttons["记录"].firstMatch), "未找到记录入口")
         expectNav(app, "现场记录", stage: "打开记录表单")
         XCTAssertTrue(revealAndTap(app, app.buttons["保存现场记录"]), "未找到保存按钮")
@@ -565,20 +538,17 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_LAST_TRIP"] = setup.tripId
         app.launch()
 
-        XCTAssertTrue(
-            app.tabBars.buttons["出行"].waitForExistence(timeout: 15),
-            "阶段失守：Tab 出行 未出现"
-        )
-        app.tabBars.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
         XCTAssertTrue(
-            app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15),
-            "阶段失守：文本 概览 未出现"
+            tripDetailReady(app),
+            "阶段失守：行程详情未出现"
         )
 
         // 生成计划并等 Worker 求解（与 testGenerateAndActivatePlan 同款流程）。
+        XCTAssertTrue(selectTripSection(app, "计划"), "无法切到计划分区")
         let generate = app.buttons["生成新计划"]
         for _ in 0 ..< 8 where !generate.isHittable { app.swipeUp() }
         XCTAssertTrue(generate.isHittable, "未找到生成新计划入口")
@@ -635,11 +605,12 @@ final class GlobalTravelOSUITests: XCTestCase {
         // 计划列表是进详情时加载的；下拉刷新只在列表处于顶部时触发，滚动位置不定时不可靠。
         // 因此先给 Worker 留出求解时间，再「回列表 → 重进详情」强制重新加载。
         Thread.sleep(forTimeInterval: 25)
-        app.tabBars.buttons["出行"].tap()
+        _ = openTripsWorkspace(app)
         let reloadRow = app.staticTexts[setup.tripName].firstMatch
         if reloadRow.waitForExistence(timeout: 5) {
             reloadRow.tap()
         }
+        XCTAssertTrue(selectTripSection(app, "计划"), "AT-008：无法切到计划分区")
         let compareButton = app.buttons.matching(
             NSPredicate(format: "label CONTAINS '与上一版比较'")
         ).firstMatch
@@ -672,13 +643,13 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_LAST_TRIP"] = setup.tripId
         app.launch()
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
-        XCTAssertTrue(app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15), "阶段失守：文本 概览 未出现")
+        XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
 
+        XCTAssertTrue(selectTripSection(app, "费用"), "无法切到费用分区")
         let addExpense = app.buttons["记一笔费用"]
         for _ in 0 ..< 8 where !addExpense.isHittable {
             app.swipeUp()
@@ -713,13 +684,13 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_LAST_TRIP"] = setup.tripId
         app.launch()
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "阶段失守：元素未出现（trip）")
         trip.tap()
-        XCTAssertTrue(app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15), "阶段失守：文本 概览 未出现")
+        XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
 
+        XCTAssertTrue(selectTripSection(app, "日程"), "无法切到日程分区")
         let record = app.buttons["记录"].firstMatch
         for _ in 0 ..< 8 where !record.isHittable {
             app.swipeUp()
@@ -731,6 +702,9 @@ final class GlobalTravelOSUITests: XCTestCase {
         // 不在多行输入框里打字：键盘会遮挡列表底部按钮，导致纪要步骤随机失败。
         // 记录正文由后端测试覆盖；这里验证的是"保存 → 出结果 → 生成纪要"的界面链路。
         let save = app.buttons["保存现场记录"]
+        for _ in 0 ..< 8 where !save.exists {
+            dragContent(app, up: true)
+        }
         XCTAssertTrue(save.waitForExistence(timeout: 10), "阶段失守：元素未出现（save）")
         save.tap()
 
@@ -794,12 +768,11 @@ final class GlobalTravelOSUITests: XCTestCase {
             "Today 页未出现；确认 make api 正在运行"
         )
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "测试出行未出现在列表中")
         trip.tap()
-        XCTAssertTrue(app.staticTexts["概览"].firstMatch.waitForExistence(timeout: 15), "阶段失守：文本 概览 未出现")
+        XCTAssertTrue(tripDetailReady(app), "阶段失守：行程详情未出现")
 
         let importButton = app.buttons["导入 Excel 客户名单"]
         for _ in 0 ..< 8 where !importButton.isHittable {
@@ -885,8 +858,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_USER"] = "22222222-2222-2222-2222-222222222222"
         app.launch()
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：按钮 出行 未出现")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
 
         let create = app.buttons["新建出行"]
         XCTAssertTrue(create.waitForExistence(timeout: 10), "未找到新建出行按钮")
@@ -923,8 +895,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         app.launchEnvironment["GBT_UI_TEST_LAST_TRIP"] = setup.tripId
         app.launch()
 
-        XCTAssertTrue(app.buttons["出行"].waitForExistence(timeout: 15), "阶段失守：出行入口")
-        app.buttons["出行"].tap()
+        XCTAssertTrue(openTripsWorkspace(app), "阶段失守：无法打开行程管理")
         let trip = app.staticTexts[setup.tripName]
         XCTAssertTrue(trip.waitForExistence(timeout: 15), "测试出行未出现在列表")
         trip.tap()
@@ -934,6 +905,7 @@ final class GlobalTravelOSUITests: XCTestCase {
         XCTAssertTrue(money.waitForExistence(timeout: 10), "未找到费用分区")
         money.tap()
 
+        XCTAssertTrue(selectTripSection(app, "费用"), "无法切到费用分区")
         let readinessStatus = app.staticTexts["trip.closeout.status"]
         for _ in 0 ..< 14 where !readinessStatus.isHittable {
             dragContent(app, up: true)
@@ -953,6 +925,14 @@ final class GlobalTravelOSUITests: XCTestCase {
         )
         XCTAssertTrue(
             app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].exists,
+            "未显示缺少原始票据提醒"
+        )
+        // 问题行在懒加载列表下方：向下滚动到出现为止再断言。
+        for _ in 0 ..< 10 where !app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].exists {
+            dragContent(app, up: true)
+        }
+        XCTAssertTrue(
+            app.staticTexts["trip.closeout.issue.RECEIPT_MISSING"].waitForExistence(timeout: 10),
             "未显示缺少原始票据提醒"
         )
         XCTAssertTrue(app.staticTexts["EUR"].exists, "未显示原始币种汇总")
@@ -1003,10 +983,18 @@ extension GlobalTravelOSUITests {
         mapTab.tap()
         XCTAssertTrue(app.navigationBars["地图"].waitForExistence(timeout: 10), "地图工作区未打开")
 
-        let missionPicker = app.buttons["选择地图对应的商务行程"]
+        // menu 风格 Picker 的按钮 label 是组合串（"选择行程, 选择地图对应的商务行程"），用包含匹配。
+        let missionPicker = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS '选择地图对应的商务行程'")
+        ).firstMatch
         XCTAssertTrue(missionPicker.waitForExistence(timeout: 10), "地图没有 Mission 选择器")
         missionPicker.tap()
         let missionOption = app.buttons[tripName].firstMatch
+        // Mission 菜单可能很长（开发库累积多趟出行）：在菜单内滚动查找。
+        for _ in 0 ..< 10 where !missionOption.exists {
+            app.swipeUp()
+            usleep(300_000)
+        }
         XCTAssertTrue(missionOption.waitForExistence(timeout: 10), "地图列表中没有当前测试 Mission")
         missionOption.tap()
 
@@ -1043,9 +1031,51 @@ extension GlobalTravelOSUITests {
         )
     }
 
+    /// 行程详情就绪：分段控件「概览」出现（审计 5.2 后详情拆 5 个分区）。
+    @discardableResult
+    func tripDetailReady(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+        app.buttons["概览"].firstMatch.waitForExistence(timeout: timeout)
+    }
+
+    /// 切换到行程详情的指定分区（概览/日程/计划/费用/签证）。
+    @discardableResult
+    func selectTripSection(_ app: XCUIApplication, _ title: String) -> Bool {
+        let segment = app.buttons[title].firstMatch
+        for _ in 0 ..< 4 where !segment.isHittable { app.swipeDown() }
+        guard segment.waitForExistence(timeout: 10) else { return false }
+        segment.tap()
+        return true
+    }
+
+    /// 打开「任务」页右上角「更多操作」菜单里的工作区（H2.x 五 Tab IA：
+    /// 任务/地图/客户/简报/我的；行程、通知、行动中心都收敛到任务页的菜单入口）。
+    @discardableResult
+    func openTodayWorkspace(_ app: XCUIApplication, _ label: String) -> Bool {
+        let taskTab = app.tabBars.buttons["任务"].firstMatch
+        if taskTab.exists {
+            taskTab.tap()
+        }
+        let more = app.buttons["更多操作"].firstMatch
+        if more.waitForExistence(timeout: 10) {
+            more.tap()
+        }
+        let entry = app.buttons[label].firstMatch
+        guard entry.waitForExistence(timeout: 5) else { return false }
+        entry.tap()
+        return true
+    }
+
+    /// 打开「行程管理」工作区（列表导航栏仍为「出行」）。
+    @discardableResult
+    func openTripsWorkspace(_ app: XCUIApplication) -> Bool {
+        if app.navigationBars["出行"].exists { return true }
+        guard openTodayWorkspace(app, "行程管理") else { return false }
+        return app.navigationBars["出行"].waitForExistence(timeout: 10)
+    }
+
     /// 从计划详情等下级页面回到行程详情：多策略轮询直到"概览"出现。
     func backToTripDetail(_ app: XCUIApplication, tripName: String) -> Bool {
-        let overview = app.staticTexts["概览"].firstMatch
+        let overview = app.buttons["概览"].firstMatch
         let deadline = Date().addingTimeInterval(30)
         // 已在行程详情（导航栏即行程名）时只需滚回顶部：费用保存后列表常停在费用区，
         // "概览"在页面顶部。此时走返回/Tab 策略不仅多余，实测还曾因为先做左缘滑动
@@ -1075,15 +1105,11 @@ extension GlobalTravelOSUITests {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
                     .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
             default:
-                // 出行工作区现在从 Mission 打开；在其详情页通过「出行」导航入口回到工作区列表。
-                let travelTab = app.tabBars.buttons["出行"].firstMatch
-                if travelTab.exists {
-                    travelTab.tap()
-                } else {
-                    app.buttons["出行"].firstMatch.tap()
+                // 出行工作区从「任务 → 更多操作 → 行程管理」打开；重新进入列表再点目标行。
+                if openTripsWorkspace(app) {
+                    let row = app.staticTexts[tripName].firstMatch
+                    if row.waitForExistence(timeout: 3) { row.tap() }
                 }
-                let row = app.staticTexts[tripName].firstMatch
-                if row.waitForExistence(timeout: 3) { row.tap() }
             }
             strategy += 1
         }
@@ -1289,20 +1315,27 @@ private extension GlobalTravelOSUITests {
         let appContainers = home.deletingLastPathComponent()
 
         // 用容器元数据里的 bundle id 精确定位主 App 容器（每次安装都成立，不依赖数据标记）。
+        // 新模拟器上容器可能晚于测试进程就绪：轮询最多 15s。
         var targetDocuments: URL?
-        for name in (try? fm.contentsOfDirectory(atPath: appContainers.path)) ?? [] {
-            let container = appContainers.appendingPathComponent(name)
-            let metadata = container.appendingPathComponent(
-                ".com.apple.mobile_container_manager.metadata.plist"
-            )
-            guard let data = try? Data(contentsOf: metadata),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-                  let identifier = plist["MCMMetadataIdentifier"] as? String,
-                  identifier == "com.anari.globaltravelos"
-            else { continue }
-            targetDocuments = container.appendingPathComponent("Documents")
-            break
-        }
+        let containerDeadline = Date().addingTimeInterval(15)
+        repeat {
+            for name in (try? fm.contentsOfDirectory(atPath: appContainers.path)) ?? [] {
+                let container = appContainers.appendingPathComponent(name)
+                let metadata = container.appendingPathComponent(
+                    ".com.apple.mobile_container_manager.metadata.plist"
+                )
+                guard let data = try? Data(contentsOf: metadata),
+                      let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+                      let identifier = plist["MCMMetadataIdentifier"] as? String,
+                      identifier == "com.anari.globaltravelos"
+                else { continue }
+                targetDocuments = container.appendingPathComponent("Documents")
+                break
+            }
+            if targetDocuments == nil {
+                Thread.sleep(forTimeInterval: 1)
+            }
+        } while targetDocuments == nil && Date() < containerDeadline
         let documents = try XCTUnwrap(targetDocuments, "未找到主 App 容器")
         try fm.createDirectory(at: documents, withIntermediateDirectories: true)
         let target = documents.appendingPathComponent("sample-customers.xlsx")

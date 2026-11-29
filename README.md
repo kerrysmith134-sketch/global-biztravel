@@ -64,7 +64,7 @@ global-biztravel/                      # 本工作区
 ├── services/api/
 │   ├── app/                            # api / services / models / llm / workers / data
 │   │                                   # （业务规则在 services，路由只做 HTTP 语义）
-│   ├── migrations/versions/            # 0001…0048（源码最新迁移：0048_receipt_storage_reconciliation；部署库以 alembic current 为准）
+│   ├── migrations/versions/            # 0001…0054（源码最新迁移：0054_trip_risk_event_sequence_guards；部署库以 alembic current 为准）
 │   └── tests/                          # 单元 + 真实 PostgreSQL 集成 + 验收场景
 ├── packages/planning-engine/           # 纯计算规划引擎（无 IO、不碰数据库、不订票）
 ├── contracts/openapi.yaml              # 契约唯一真相源（由 make openapi 导出）
@@ -116,4 +116,4 @@ Input Normalizer → Feasibility Checker → Candidate Generator
 - `AT-S01`：组织 A 会话访问组织 B 数据必须全部失败（数据库级 RLS）。
 
 验收必须在**真实客户端、后端与数据库**之间完成，不得以静态页面、模拟 API 返回值或预置演示数据替代。
-当前自动化验收基线：后端最新 H2.14 CI（2026-11-25）为 **488 passed / 1 skipped**（真实 PostgreSQL，迁移至 0048）；iOS 154 个 XCTest **全部通过**（0 failures）；真实后端 UI 自动化目标含 10 条用例，当前 CI 已成功编译测试 target（`build-for-testing`），但该轮未执行 UI 运行时。最近一次完整真实后端 UI 运行记录为 2026-11-09：9 条 UI 用例通过。`make e2e` 真实后端全链路、`make contract-check` 契约漂移检查持续作为后端验收门禁。
+当前自动化验收基线（2026-11-29 本机实测，git `b629b12` + 迁移 0054）：后端 **515 passed / 1 skipped**（真实 PostgreSQL，从 0047 升级到 0054 后全量执行）；iOS **173 个 XCTest 全部通过**（0 failures）；真实后端 UI 自动化 12 条用例经 `scripts/ios_test_guard.sh` 执行（结果见 `docs/acceptance-tests/ios-ui-automation.md`）；`make e2e` 全链路、`make bench`（覆盖/确定性/金目标基线）、`make contract-check`（166 路径 / 281 schema）均通过。

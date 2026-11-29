@@ -20,7 +20,12 @@ final class LocalModeUITests: XCTestCase {
         }
         // 不注入 GBT_UI_TEST_BASE_URL：保持默认的本地模式（App 内 SQLite）。
         app.launch()
-        app.tap() // 触发中断监视器（若有系统弹窗在此关闭）。
+        // 触发中断监视器（若有系统弹窗在此关闭）。注意不能用 app.tap()：
+        // 屏幕中心是 Mission 卡片，会点进行程详情，后续"首屏"断言必然失败。
+        let anchor = app.navigationBars.firstMatch
+        if anchor.waitForExistence(timeout: 10) {
+            anchor.tap()
+        }
     }
 
     func testFivePrimaryWorkspacesAreReachable() throws {
@@ -47,8 +52,9 @@ final class LocalModeUITests: XCTestCase {
     }
 
     func testLocalModeSeededTripSections() throws {
+        // 冷启动（首装/首启 SQLite 迁移 + 示例数据注入）在 CI 机器上可能超过 20s。
         XCTAssertTrue(
-            app.navigationBars["任务"].waitForExistence(timeout: 20),
+            app.navigationBars["任务"].waitForExistence(timeout: 45),
             "本地模式首屏未出现"
         )
         // 本地模式标识（不是"数据来自服务端"）。
@@ -80,9 +86,13 @@ final class LocalModeUITests: XCTestCase {
         cockpitShot.lifetime = .keepAlways
         add(cockpitShot)
 
-        let tripsTab = app.buttons["出行"]
-        XCTAssertTrue(tripsTab.waitForExistence(timeout: 10), "未找到出行标签")
-        tripsTab.tap()
+        // H2.x 五 Tab IA：行程列表在「任务 → 更多操作 → 行程管理」。
+        let more = app.buttons["更多操作"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "未找到更多操作入口")
+        more.tap()
+        let tripsEntry = app.buttons["行程管理"]
+        XCTAssertTrue(tripsEntry.waitForExistence(timeout: 10), "未找到行程管理入口")
+        tripsEntry.tap()
         XCTAssertTrue(
             app.navigationBars["出行"].waitForExistence(timeout: 10),
             "出行列表未加载"
