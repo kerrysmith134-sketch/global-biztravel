@@ -453,7 +453,13 @@ def test_trip_risk_reconciles_suggestion_and_follow_up_then_escalates_and_reopen
         )
         assert reopened.status_code == 200, reopened.text
         assert reopened.json()["cases_reopened"] == 1
-        assert fetch_case(client, trip_id)["status"] == "ACKNOWLEDGED"
+        reopened_case = fetch_case(client, trip_id)
+        # New evidence reopens the Case, but it does not imply the traveler has
+        # re-accepted either source task. Keep it OPEN until a new human action.
+        assert reopened_case["status"] == "OPEN"
+        assert reopened_case["resolution_basis"] is None
+        assert reopened_case["resolved_at"] is None
+        assert reopened_case["dismissed_at"] is None
 
         with org_session(UUID(ORG_A)) as session:
             case_events = list(
@@ -894,24 +900,25 @@ def test_trip_risk_dismissal_requires_a_dismissed_source_and_is_tenant_scoped(
         )
         assert unresolved_follow_up_basis.status_code == 422, unresolved_follow_up_basis.text
 
-        with org_session(UUID(ORG_A)) as session:
-            source = session.get(ProactiveSuggestion, UUID(suggestion_id))
-            follow_up = session.scalars(
-                select(VisitFollowUp).where(
-                    VisitFollowUp.organization_id == UUID(ORG_A),
-                    VisitFollowUp.trip_id == UUID(trip_id),
-                    VisitFollowUp.visit_id == UUID(visit_id),
-                )
-            ).one()
-            assert source is not None
-            source.status = "PENDING"
-            follow_up.status = "DISMISSED"
+        # Move the FollowUp through its public lifecycle so a human DISMISSED
+        # audit event exists; direct database mutation is not valid close evidence.
+        dismissed_follow_up = client.patch(
+            f"/v1/visit-follow-ups/{follow_up_id}",
+            headers=headers(key=str(uuid.uuid4())),
+            json={
+                "status": "DISMISSED",
+                "note": "The traveler explicitly dismissed the recovery task.",
+            },
+        )
+        assert dismissed_follow_up.status_code == 200, dismissed_follow_up.text
+        assert dismissed_follow_up.json()["events"][-1]["event_type"] == "DISMISSED"
 
+        active_suggestion_case = fetch_case(client, trip_id)
         active_suggestion_basis = client.post(
             f"/v1/trips/{trip_id}/risk-cases/{case['id']}:transition",
             headers=headers(key=str(uuid.uuid4())),
             json={
-                "expected_version": case["version"],
+                "expected_version": active_suggestion_case["version"],
                 "to_status": "DISMISSED",
                 "note": "A linked source suggestion is still active.",
                 "resolution_basis": "FOLLOW_UP_DISMISSED",
@@ -919,19 +926,33 @@ def test_trip_risk_dismissal_requires_a_dismissed_source_and_is_tenant_scoped(
         )
         assert active_suggestion_basis.status_code == 422, active_suggestion_basis.text
 
-        with org_session(UUID(ORG_A)) as session:
-            source = session.get(ProactiveSuggestion, UUID(suggestion_id))
-            assert source is not None
-            source.status = "DISMISSED"
-
-        refreshed = client.post(
-            f"/v1/trips/{trip_id}/risk-cases:reconcile",
+        # Dismissing the suggestion alone also cannot auto-close a mixed-source
+        # Case. The explicit Case close validates both source lifecycles together.
+        dismissed_suggestion = client.post(
+            f"/v1/proactive/suggestions/{suggestion_id}:dismiss",
             headers=headers(key=str(uuid.uuid4())),
         )
-        assert refreshed.status_code == 200, refreshed.text
-        dismissed_case = fetch_case(client, trip_id)
-        assert dismissed_case["status"] == "DISMISSED"
-        assert dismissed_case["resolution_basis"] == "SOURCE_SUGGESTION_DISMISSED"
+        assert dismissed_suggestion.status_code == 200, dismissed_suggestion.text
+        assert dismissed_suggestion.json()["status"] == "DISMISSED"
+        close_ready_case = fetch_case(client, trip_id)
+        assert close_ready_case["status"] not in {"RESOLVED", "DISMISSED"}
+
+        dismissed = client.post(
+            f"/v1/trips/{trip_id}/risk-cases/{case['id']}:transition",
+            headers=headers(key=str(uuid.uuid4())),
+            json={
+                "expected_version": close_ready_case["version"],
+                "to_status": "DISMISSED",
+                "note": "Both linked sources were explicitly dismissed by the traveler.",
+                "resolution_basis": "FOLLOW_UP_DISMISSED",
+            },
+        )
+        assert dismissed.status_code == 200, dismissed.text
+        assert dismissed.json()["case"]["status"] == "DISMISSED"
+        assert dismissed.json()["case"]["resolution_basis"] == "FOLLOW_UP_DISMISSED"
+        resolution_proof = dismissed.json()["event"]["detail"]["resolution_evidence"]
+        assert resolution_proof["follow_ups"][0]["follow_up_id"] == follow_up_id
+        assert resolution_proof["follow_ups"][0]["actor_user_id"] == USER_A
 
     finally:
         cleanup(trip_id, place_id)
