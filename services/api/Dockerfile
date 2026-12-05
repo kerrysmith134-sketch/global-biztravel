@@ -3,6 +3,8 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
+# 国内网络可传 --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple 提速
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 # 票据 OCR（ADR-0034）：开源 Tesseract + 中文包，容器内 POST /v1/expenses:ocr 直接可用
 RUN apt-get update \
