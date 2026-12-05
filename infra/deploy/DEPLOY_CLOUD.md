@@ -52,7 +52,7 @@ ssh vps "docker exec -i zhi-tu-pg psql -U postgres -d gbt_os < /tmp/gbt_os.sql"
 ```
 
 不做迁移则是干净库：部署完在 VPS 上跑
-`docker exec gbt-os-api-1 python /app/scripts/seed_dev.py && docker exec gbt-os-api-1 python /app/scripts/seed_demo.py --api http://localhost:8080`
+`docker exec gbt-os-prod-api-1 python /app/scripts/seed_dev.py && docker exec gbt-os-prod-api-1 python /app/scripts/seed_demo.py --api http://localhost:8080`
 重建种子与演示数据（注意镜像内 scripts 在 /app/scripts）。
 
 ## 安全边界（测试期取舍，写清楚不糊弄）
@@ -60,8 +60,12 @@ ssh vps "docker exec -i zhi-tu-pg psql -U postgres -d gbt_os < /tmp/gbt_os.sql"
 - `GBT_DEV_AUTH=true`：身份由请求头声明，任何人知道 org/user id 即可冒充——
   **测试期可接受**（数据是演示数据）；生产必须接真身份（Apple 登录 + 会话）。
 - 部署 token 是共享对称密钥，防扫描器噪音，不是认证。
-- API 绑定 `127.0.0.1`：8080 只对本机开。若不用反代，bootstrap 会把 ports 改成
-  `0.0.0.0:8080`（脚本里显式开关，默认开公网 + token）。
+- API 端口默认绑 `0.0.0.0:8080`（公网 + 部署 token，配合安全组白名单最稳）；
+  走反代/隧道时在 `.env` 设 `GBT_API_BIND=127.0.0.1` 只绑本机。
+- 部署栈项目名 `gbt-os-prod`、数据卷 `gbt_os_prod_pg_data`，与本机开发栈完全隔离；
+  容器名相应为 `gbt-os-prod-api-1` / `gbt-os-prod-worker-1` / `gbt-os-prod-db-1`。
+- 上线前必改：`GBT_API_TOKEN`（随机值，与 iOS `APIClient.defaultApiToken` 一致），
+  并设置 `GBT_FIELD_ENCRYPTION_KEY_FILE`（PII 加密，见 launch-checklist）。
 - 升级强安全（https 域名、真认证、速率限制）在生产化阶段处理。
 
 ## 通用研究搜索（可选）

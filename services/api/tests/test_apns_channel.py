@@ -109,6 +109,19 @@ def _cleanup_device(token: str) -> None:
         session.execute(text("DELETE FROM device_tokens WHERE token = :t"), {"t": token})
 
 
+def _clear_pending_notifications() -> None:
+    """清空组织的 PENDING 通知，让本用例独占 dispatch_pending 的认领队列。
+
+    dispatch_pending 按组织认领全部 PENDING（上限 50），共享开发库上上一轮用例
+    遗留的 PENDING 会让 ``claimed == 1`` 假失败（净库首跑永远发现不了）。
+    """
+    with org_session(ORG_A) as session:
+        session.execute(
+            text("DELETE FROM notifications WHERE organization_id = :o AND status = 'PENDING'"),
+            {"o": ORG_A},
+        )
+
+
 class _FakeResponse:
     def __init__(self, status_code: int, text: str = "") -> None:
         self.status_code = status_code
@@ -228,6 +241,7 @@ def test_dispatch_disables_device_on_410(client: TestClient, tmp_path, monkeypat
     from app.models.notifications import Notification as NotificationRow
 
     _configure(tmp_path, monkeypatch)
+    _clear_pending_notifications()
     token = f"dev-{uuid4().hex[:12]}"
     _register_device(client, token)
     notification_id = _insert_pending_notification(token)

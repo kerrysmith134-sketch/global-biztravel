@@ -45,6 +45,17 @@ class HealthRead(BaseModel):
     time: datetime
 
 
+class ReadyRead(BaseModel):
+    """深度就绪探针（部署门禁）：在 /health 之上增加 schema 迁移是否到 head。"""
+
+    status: str
+    env: str
+    version: str
+    database: str
+    migrations: str
+    time: datetime
+
+
 # ------------------------------------------------------------------ places
 class PlaceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)

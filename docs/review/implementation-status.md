@@ -623,3 +623,37 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
 - 修正 Suggestion + FollowUp 复合 Case 的提前驳回：建议被驳回且 FollowUp 不再处于活动状态时，不再将复合 Case 自动标为 DISMISSED；必须由人工关闭命令核验全部 FollowUp 审计事件和所有来源 Suggestion 状态。纯 Suggestion Case 的自动驳回行为保持不变。
 - 新增回归断言：复合 Case 的 Suggestion 单独被驳回时 Case 仍开放；FollowUp 驳回后在执行完整人工关闭前仍不进入终态；激活后清洁复评必须同时保持候选版本、ACTIVE Plan 指针、Trip Version 的绑定。
 - **验证状态：** 修复已推送后，必须以本次 HEAD 的 Backend full PostgreSQL/pytest 与 iOS 全流程 Checks 为准；尚未完成的 CI 不得标记生产就绪。
+
+
+## 2026-12-06 部署就绪冲刺（Deploy readiness）
+
+- 回归基线（本地实测）：`make lint/typecheck/check/contract-check/docs-check` 全过；
+  契约样本无漂移（`ios-contract-check` 重新生成 0 diff）；数据库迁移在 head（0054）。
+- **生产部署制品修复三个 blocker**（此前从未真实起过栈，纸面部署）：
+  1. `infra/deploy/docker-compose.prod.yml` 挂载 `./initdb`（不存在）→ 改挂共用的
+     `../docker/initdb`（gbt_owner/gbt_app 角色 + RLS 前置 SQL 同一份）；
+  2. API 绑 `127.0.0.1:8080` 与 DEPLOY_CLOUD.md 的"公网 8080 直连冒烟"矛盾 →
+     改 `${GBT_API_BIND:-0.0.0.0}:8080:8080`（默认公网 + token；走反代时设 127.0.0.1）；
+  3. 项目名/数据卷与开发栈同名（`gbt-os` / `gbt_os_pg_data`）会互相顶掉 →
+     独立为 `gbt-os-prod` / `gbt_os_prod_pg_data`，容器名相应 `gbt-os-prod-{api,worker,db}-1`。
+  另：LLM/推送/加密密钥/token 改为 `${VAR:-默认}` 注入（.env 或 secret），bootstrap.sh
+  同步更新（容器名、`GBT_API_BIND` 说明、健康等待 60×5s + 失败打日志）。
+- 新增 `docs/runbooks/launch-checklist.md`：部署形态选择、一键部署、必须/推荐配置
+  （token 轮换、Fernet key、LLM、APNs、SearXNG、SMTP）、验收走查、备份/恢复/升级/探活、
+  iOS 发版、安全边界（dev_auth→OIDC、TLS、限流的网关层升级路径）。
+- iOS：173 单测全绿；TestFlight 1.0(15) 已归档，上传被 Xcode Apple Account 会话过期挡住
+  （"Failed to Use Accounts"），需在 Xcode → Settings → Accounts 重新登录后重跑
+  `bash scripts/ios_release.sh --upload`（构建号已就位 15）。
+- **验证状态：** 生产栈本地起栈冒烟与后端全量 pytest 的结果见下方补记；GitHub Actions
+  在最新 HEAD（86cad7a）Backend PostgreSQL/pytest 与 iOS Build/XCTest 全绿（2026-11-29）。
+
+#### 2026-12-06 部署就绪验证补记
+
+- 后端全量 pytest（真实 PostgreSQL）：**脏库首跑 513 通过 / 2 失败**——失败的两条
+  （test_apns_channel 410 禁用、test_flight_segments 恢复重评）单独跑全过，两文件合跑
+  可复现失败，定性为共享开发库的历史脏数据污染（此前三周本地冒烟写入），与 HEAD 代码无关
+  （CI 同 HEAD 全绿）。`make db-reset` + 迁移到 head 后全量重跑：**515 通过 / 0 失败 /
+  1 跳过（4 分 04 秒）**。教训与 2026-11-12 一致：本地共享库定期 `db-reset`，
+  依赖全局状态序的用例要圈作用域。
+- 生产栈冒烟：镜像构建受本机网络限速（pip 全量重装 ~10 分钟），构建完成后的
+  bootstrap 冒烟结果见下一条补记。

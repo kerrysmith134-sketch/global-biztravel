@@ -1,6 +1,12 @@
-# 云上部署栈（ADR-0035）：在 VPS 上与 infra/docker/docker-compose.yml 同目录使用。
-# 差异：绑定 127.0.0.1（公网只走反代/隧道）+ 部署 token + 免钥源全开。
-# 启动：bash infra/deploy/bootstrap.sh
+# 云上部署栈（ADR-0035）：在 VPS 上一键 `bash infra/deploy/bootstrap.sh`。
+# 与开发栈（infra/docker/docker-compose.yml）的差异：
+#   - 独立项目名 gbt-os-prod / 数据卷 gbt_os_prod_pg_data（不与开发栈冲突）
+#   - API 端口默认绑 0.0.0.0（公网 + 部署 token；有反代时设 GBT_API_BIND=127.0.0.1）
+#   - 部署 token + 免钥源全开 + 研究搜索可配
+# 生产凭证（LLM key、Fernet key、APNs、SMTP 等）不要写进本文件：
+# 在仓库根目录 .env（不入 Git）或编排平台 secret 里注入，compose 自动读取同目录 .env。
+name: gbt-os-prod
+
 x-app-env: &app-env
   GBT_ENV: docker
   GBT_DATABASE_URL: postgresql+psycopg://gbt_app:gbt_app_pw@db:5432/gbt_os
@@ -9,27 +15,30 @@ x-app-env: &app-env
   GBT_DEV_ORG_ID: "11111111-1111-1111-1111-111111111111"
   GBT_DEV_USER_ID: "22222222-2222-2222-2222-222222222222"
   GBT_PLANNING_SOLVER: ortools
-  GBT_LLM_PROVIDER: stub
+  GBT_LLM_PROVIDER: ${GBT_LLM_PROVIDER:-stub}
   # Generic research search is disabled unless explicitly configured. API and Worker share the same provider.
   GBT_RESEARCH_SEARCH_PROVIDER: ${GBT_RESEARCH_SEARCH_PROVIDER:-unavailable}
   GBT_RESEARCH_SEARCH_BASE_URL: ${GBT_RESEARCH_SEARCH_BASE_URL:-}
   GBT_RESEARCH_SEARCH_TIMEOUT_SECONDS: ${GBT_RESEARCH_SEARCH_TIMEOUT_SECONDS:-12}
   GBT_RESEARCH_SEARCH_MAX_QUERIES: ${GBT_RESEARCH_SEARCH_MAX_QUERIES:-12}
   GBT_RESEARCH_SEARCH_MAX_RESULTS: ${GBT_RESEARCH_SEARCH_MAX_RESULTS:-8}
-  GBT_PUSH_PROVIDER: inapp
+  GBT_PUSH_PROVIDER: ${GBT_PUSH_PROVIDER:-inapp}
   GBT_WORKER_POLL_SECONDS: "2"
   # 免钥公开源（ADR-0033/0034）
   GBT_FX_PROVIDER: frankfurter
   GBT_WEATHER_PROVIDER: open-meteo
   GBT_FLIGHT_PROVIDER: opensky
   GBT_TRAVEL_PROVIDER: osrm
-  # 部署 token（必须与 iOS APIClient.defaultApiToken 一致）
-  GBT_API_TOKEN: "gbt-os-demo-2026"
+  # 部署 token（必须与 iOS APIClient.defaultApiToken 一致；上线前改成自己的随机值）
+  GBT_API_TOKEN: ${GBT_API_TOKEN:-gbt-os-demo-2026}
+  # PII 字段加密（生产必须设置：`python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"`
+  # 写入 secrets/field_encryption.key，然后在 .env 里指 GBT_FIELD_ENCRYPTION_KEY_FILE）
+  GBT_FIELD_ENCRYPTION_KEY_FILE: ${GBT_FIELD_ENCRYPTION_KEY_FILE:-}
 
 services:
   db:
     build:
-      context: .
+      context: ../docker
       dockerfile: Dockerfile.pg
     image: gbt-os-postgres:16
     restart: unless-stopped
@@ -39,7 +48,8 @@ services:
       POSTGRES_DB: gbt_os
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     volumes:
-      - ./initdb:/docker-entrypoint-initdb.d:ro
+      # 角色引导 SQL 与开发栈共用同一份（gbt_owner/gbt_app + RLS 前置）
+      - ../docker/initdb:/docker-entrypoint-initdb.d:ro
       - gbt_pg_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d gbt_os"]
@@ -59,7 +69,8 @@ services:
         condition: service_healthy
     environment: *app-env
     ports:
-      - "127.0.0.1:8080:8080"
+      # 默认公网可达（token 门禁）；走反代/隧道时在 .env 设 GBT_API_BIND=127.0.0.1
+      - "${GBT_API_BIND:-0.0.0.0}:8080:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/v1/health', timeout=3)"]
       interval: 10s
@@ -78,4 +89,4 @@ services:
 
 volumes:
   gbt_pg_data:
-    name: gbt_os_pg_data
+    name: gbt_os_prod_pg_data

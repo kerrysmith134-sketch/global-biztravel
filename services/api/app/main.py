@@ -35,7 +35,7 @@ Send = Callable[[Message], Awaitable[None]]
 
 
 #: 部署 token 免检路径：健康检查与 API 文档。
-_TOKEN_EXEMPT_PATHS = ("/v1/health", "/healthz", "/docs", "/openapi.json", "/redoc")
+_TOKEN_EXEMPT_PATHS = ("/v1/health", "/v1/health/ready", "/healthz", "/docs", "/openapi.json", "/redoc")
 
 
 class ApiTokenMiddleware:
