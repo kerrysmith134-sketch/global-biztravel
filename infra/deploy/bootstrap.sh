@@ -37,7 +37,10 @@ for i in $(seq 1 60); do
 done
 $COMPOSE ps
 
-echo "== 4. 冒烟 =="
+echo "== 4. 种子数据（幂等：dev 身份 + 演示数据；真实使用可在设置页另建）=="
+docker exec gbt-os-prod-api-1 python /app/scripts/seed_dev.py
+
+echo "== 5. 冒烟 =="
 sleep 3
 HEALTH=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/v1/health)
 echo "health（免 token）: $HEALTH"

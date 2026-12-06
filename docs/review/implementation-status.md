@@ -657,3 +657,21 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
   依赖全局状态序的用例要圈作用域。
 - 生产栈冒烟：镜像构建受本机网络限速（pip 全量重装 ~10 分钟），构建完成后的
   bootstrap 冒烟结果见下一条补记。
+
+#### 2026-12-06 TDD 24 轮与部署 blocker 第二批（R23–R27）
+
+- **R23 APNs 410 用例幂等化**：`dispatch_pending` 按组织认领全部 PENDING（上限 50），
+  共享开发库上一轮用例遗留的 PENDING 会让 `claimed == 1` 假失败——净库首跑永远发现不了，
+  第二轮全量才暴露。用例现在先清空组织 PENDING 队列独占投递；APNs 文件 10/10 绿。
+- **R26 blocker-4**：Dockerfile 从未 `COPY scripts/`，镜像里没有 `seed_dev.py`——而
+  DEPLOY_CLOUD 与 bootstrap 都让操作员 `docker exec … /app/scripts/seed_dev.py`。
+  全新库 organizations 为空，带 token 冒烟请求 403（身份上下文解析不出组织）。
+  修复：镜像补 `COPY scripts /app/scripts`；bootstrap 在冒烟前自动跑 seed_dev（幂等）。
+- **R25**：Dockerfile 支持 `PIP_INDEX_URL` 构建参数（本机到 pypi 官方源下载 ortools
+  27MB 停滞 30 分钟，清华源数分钟完成）。
+- 环境坑记录：本机 OrbStack 上 `docker compose up --build`（buildx bake 路径）会
+  无限停滞（CPU 0 秒级），直接 `docker build` 同一 Dockerfile 正常——本机冒烟一律
+  先 build 后 up，不上 `--build`。R26 回归测试锁住了 Dockerfile/bootstrap 合约，
+  `buildx bake` 停滞属本机环境问题，不影响 VPS（标准 Docker）。
+- 部署制品契约测试扩到 15 条（test_deploy_artifacts.py），全部对应会让一键部署
+  失败的具体故障模式。

@@ -19,6 +19,8 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY services/api /app/services/api
 COPY packages/planning-engine /app/packages/planning-engine
+# 部署后种子入口（seed_dev.py / seed_demo.py）——DEPLOY_CLOUD 与 bootstrap 都引用
+COPY scripts /app/scripts
 
 ENV PYTHONPATH=/app/services/api:/app/packages/planning-engine
 WORKDIR /app/services/api

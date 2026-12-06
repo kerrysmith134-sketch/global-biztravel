@@ -185,3 +185,19 @@ def test_launch_checklist_uses_backup_script() -> None:
     """R21: 运维清单的备份章节必须指向可测试的脚本，而不是裸 pg_dump 命令。"""
     checklist = LAUNCH_CHECKLIST.read_text(encoding="utf-8")
     assert "scripts/db_backup.sh" in checklist, "备份章节应引用 db_backup.sh"
+
+
+def test_image_carries_seed_scripts_and_bootstrap_seeds_before_smoke() -> None:
+    """R26（blocker-4 回归锁）：镜像必须带 seed 脚本，bootstrap 必须先种后冒烟。
+
+    全新库 organizations 为空 → 冒烟的带 token 请求 403（身份上下文解析不出组织）。
+    Dockerfile 不 COPY scripts/ 时，文档里的 `docker exec … /app/scripts/seed_dev.py`
+    永远执行不了——这是"照文档部署必然失败"的第四个 blocker。
+    """
+    dockerfile = API_DOCKERFILE.read_text(encoding="utf-8")
+    assert "\nCOPY scripts /app/scripts" in dockerfile, "镜像必须包含 scripts/（seed 入口）"
+    script = BOOTSTRAP.read_text(encoding="utf-8")
+    seed_pos = script.find("seed_dev.py")
+    smoke_pos = script.find("== 5. 冒烟 ==")
+    assert seed_pos != -1, "bootstrap 必须调用 seed_dev.py"
+    assert smoke_pos != -1 and seed_pos < smoke_pos, "必须先种数据再冒烟"
