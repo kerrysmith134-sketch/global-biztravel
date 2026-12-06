@@ -23,7 +23,10 @@ bash infra/deploy/bootstrap.sh
 ```
 
 脚本自动完成：装 Docker → 构建镜像 → 起栈（API 启动时自动 `alembic upgrade head`）→
-等健康 → 冒烟（`/v1/health` 200、无 token 401、带 token 200）。三条全对才算成功。
+等健康 → 自动 `seed_dev.py`（幂等；全新库没有组织，不种则身份解析 403）→
+冒烟（`/v1/health` 200、无 token 401、带 token 200）。三条全对才算成功。
+部署完成后 `/v1/health/ready` 应返回 `status=ok, migrations=head`（深度就绪探针，
+进程活着 + 库连得上 + schema 到代码 head 才算 ready；编排用它拦"迁移没跑"的假健康）。
 
 栈组成（项目名 `gbt-os-prod`，与开发栈完全隔离）：
 
@@ -53,14 +56,15 @@ bash infra/deploy/bootstrap.sh
 
 Frankfurter（汇率）/ Open-Meteo（天气）/ OpenSky（航班）/ OSRM（路网）。
 
-## 3. 种子与演示数据（可选）
+## 3. 种子与演示数据
+
+bootstrap 已自动跑 `seed_dev.py`（幂等）。想要更丰富的演示数据再补：
 
 ```bash
-docker exec gbt-os-prod-api-1 python /app/scripts/seed_dev.py
 docker exec gbt-os-prod-api-1 python /app/scripts/seed_demo.py --api http://localhost:8080
 ```
 
-真实使用则跳过：建一个空库直接录客户即可（Excel 导入入口在 App 内）。
+真实使用则什么都不做：直接在 App 里录客户（Excel 导入入口在 App 内）。
 
 ## 4. 验收走查（发版前手动过一遍）
 

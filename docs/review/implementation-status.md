@@ -675,3 +675,14 @@ H1.9 在 H1.8 的 Evidence 版本和 H1.7 的答案版本上构建原子主张�
   `buildx bake` 停滞属本机环境问题，不影响 VPS（标准 Docker）。
 - 部署制品契约测试扩到 15 条（test_deploy_artifacts.py），全部对应会让一键部署
   失败的具体故障模式。
+
+#### 2026-12-06 生产栈冒烟结论（deploy readiness 收口）
+
+- 本机真实起栈（infra/deploy/docker-compose.prod.yml，gbt-os-prod 项目）：db/api/worker
+  三容器 healthy，API 启动自动迁移 0054，seed_dev 后冒烟 **health=200 / 无 token=401 /
+  带 token=200** 全过；`/v1/health/ready` 返回 `status=ok, migrations=head`。
+- 至此生产部署制品经过**真实端到端验证**（此前是纸面部署）：四个 blocker（initdb 路径、
+  端口绑定、项目名/卷冲突、镜像缺 seed 脚本）全部修复并有回归测试锁定。
+- 可部署判定：VPS 上 `git clone` + `bash infra/deploy/bootstrap.sh` 即可复现本机冒烟路径；
+  剩余上线动作（token 轮换、Fernet key、APNs/LLM 凭证）见 launch-checklist §2，
+  iOS TestFlight 包待 Xcode Apple Account 会话恢复后上传 1.0(15)。
